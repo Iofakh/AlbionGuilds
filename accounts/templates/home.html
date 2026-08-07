@@ -1,0 +1,23 @@
+{% extends 'accounts/base.html' %}
+
+{% block title %}Сайт в разработке — Albion Guilds{% endblock %}
+
+{% block content %}
+    <div class="centered-text">
+        <div class="icon">🚧</div>
+        <h1>Сайт находится в разработке</h1>
+        <p class="subtitle">
+            Добро пожаловать, {{ user.email|default:"гость" }}!<br>
+            Мы активно работаем над Albion Guilds и скоро запустим полноценную версию сайта.
+            Следите за обновлениями!
+        </p>
+        <p class="help-text">
+            {% if user.is_authenticated %}
+                Вы вошли в систему. Вы можете <a href="{% url 'accounts:logout' %}">выйти</a>, когда захотите.
+            {% else %}
+                Пока можно <a href="{% url 'accounts:register' %}">зарегистрироваться</a> или
+                <a href="{% url 'accounts:login' %}">войти</a> в аккаунт.
+            {% endif %}
+        </p>
+    </div>
+{% endblock %}

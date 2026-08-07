@@ -1,0 +1,21 @@
+{% extends 'accounts/base.html' %}
+
+{% block title %}Проверьте почту — Albion Guilds{% endblock %}
+
+{% block content %}
+    <div class="centered-text">
+        <div class="icon">📧</div>
+        <h1>Проверьте электронную почту</h1>
+        <p class="subtitle">
+            Мы отправили письмо с шестизначным кодом подтверждения<br>
+            на ваш адрес электронной почты.
+        </p>
+        <a href="{% url 'accounts:verify_email' %}" class="btn" style="display:inline-block;">
+            Ввести код подтверждения
+        </a>
+        <p class="help-text" style="margin-top:16px;">
+            Не получили письмо? Проверьте папку «Спам» или
+            <a href="{% url 'accounts:resend_verification' %}">отправьте письмо повторно</a>.
+        </p>
+    </div>
+{% endblock %}

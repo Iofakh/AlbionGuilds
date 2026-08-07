@@ -1,0 +1,43 @@
+{% extends 'accounts/base.html' %}
+
+{% block title %}Регистрация — Albion Guilds{% endblock %}
+
+{% block content %}
+    <h1>Создание аккаунта</h1>
+    <p class="subtitle">Зарегистрируйтесь, чтобы присоединиться к Albion Guilds</p>
+
+    <form method="post" novalidate>
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+            <ul class="errorlist">
+                {% for error in form.non_field_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+
+        {% for field in form %}
+            <div class="form-group">
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                {{ field }}
+                {% if field.errors %}
+                    <ul class="errorlist">
+                        {% for error in field.errors %}
+                            <li>{{ error }}</li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+                {% if field.help_text %}
+                    <div class="help-text">{{ field.help_text }}</div>
+                {% endif %}
+            </div>
+        {% endfor %}
+
+        <button type="submit" class="btn">Зарегистрироваться</button>
+
+        <div class="links">
+            Уже есть аккаунт? <a href="{% url 'accounts:login' %}">Войти</a>
+        </div>
+    </form>
+{% endblock %}

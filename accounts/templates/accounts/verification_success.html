@@ -1,0 +1,12 @@
+{% extends 'accounts/base.html' %}
+
+{% block title %}Почта подтверждена — Albion Guilds{% endblock %}
+
+{% block content %}
+    <div class="centered-text">
+        <div class="icon">✅</div>
+        <h1>Электронная почта подтверждена!</h1>
+        <p class="subtitle">Ваш аккаунт активирован. Теперь вы можете войти в систему.</p>
+        <a href="{% url 'accounts:login' %}" class="btn btn-secondary" style="display:inline-block;">Перейти ко входу</a>
+    </div>
+{% endblock %}
