@@ -52,24 +52,25 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 40px 20px;
+            padding: 40px 0;
         }
-        .card {
+        .character {
             background: rgba(255, 255, 255, 0.06);
             border: 1px solid rgba(255, 255, 255, 0.12);
             border-radius: 16px;
             padding: 40px;
-            width: 100%;
-            max-width: 440px;
+            width: 80%;
+            margin-left: 10%;
+            margin-right: 10%;
             backdrop-filter: blur(8px);
             box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
         }
-        .card h1 {
+        .character h1 {
             font-size: 1.6rem;
             margin-bottom: 8px;
             color: #fff;
         }
-        .card .subtitle {
+        .character .subtitle {
             color: #adb5bd;
             font-size: 0.9rem;
             margin-bottom: 24px;
@@ -134,20 +135,36 @@
         .btn-secondary:hover {
             background: rgba(255, 255, 255, 0.1);
         }
-        .card .links {
+        .character .links {
             text-align: center;
             margin-top: 20px;
             font-size: 0.9rem;
         }
-        .card .links a {
+        .character .links a {
             color: #ffd166;
             text-decoration: none;
         }
-        .card .links a:hover {
+        .character .links a:hover {
             text-decoration: underline;
         }
-        .messages {
-            margin-bottom: 20px;
+        /* Футер с уведомлениями: всегда видим при скролле, прижат к правому краю */
+        .footer {
+            position: fixed;
+            bottom: 0;
+            right: 0;
+            z-index: 1000;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 8px;
+            max-width: 50vw;
+        }
+        .footer .messages {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            align-items: flex-end;
         }
         .alert {
             padding: 12px 16px;
@@ -182,6 +199,185 @@
             color: #6c757d;
             margin-top: 4px;
         }
+        .help-text a {
+            color: #d3d3d3;
+            text-decoration: none;
+        }
+        .help-text a:hover {
+            color: #ffd166;
+            text-decoration: underline;
+        }
+        /* Стили для страницы персонажей */
+        .characters-section {
+            width: 95%;
+            margin-left: 2.5%;
+            margin-right: 2.5%;
+            padding: 20px;
+        }
+        .characters-list {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+        .character-card {
+            height: 150px;
+            width: 100%;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            backdrop-filter: blur(8px);
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+            text-decoration: none;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.1s;
+        }
+        .character-card:hover {
+            background: rgba(255, 255, 255, 0.1);
+            transform: translateY(-1px);
+        }
+        .character-card .character-name {
+            font-size: 1.3rem;
+            font-weight: 700;
+            color: #fff;
+        }
+        .characters-empty {
+            text-align: center;
+            padding: 40px;
+            color: #adb5bd;
+        }
+        .add-character-btn {
+            display: block;
+            margin: 24px auto;
+            text-align: center;
+        }
+        /* Стили для подробной страницы персонажа */
+        .character-detail {
+            position: relative;
+        }
+        .detail-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 24px;
+        }
+        .detail-header h1 {
+            margin: 0;
+        }
+        .detail-section {
+            margin-bottom: 24px;
+        }
+        .detail-section h2 {
+            font-size: 1.1rem;
+            color: #ffd166;
+            margin-bottom: 12px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            padding-bottom: 6px;
+        }
+        .fame-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+            gap: 12px;
+        }
+        .fame-item {
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 10px;
+            padding: 16px;
+            text-align: center;
+        }
+        .fame-label {
+            display: block;
+            color: #adb5bd;
+            font-size: 0.85rem;
+            margin-bottom: 6px;
+        }
+        .fame-value {
+            display: block;
+            color: #fff;
+            font-size: 1.3rem;
+            font-weight: 700;
+        }
+        .social-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .social-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 10px;
+            padding: 12px 16px;
+        }
+        .social-label {
+            color: #adb5bd;
+            font-size: 0.9rem;
+        }
+        .social-value {
+            color: #fff;
+            font-weight: 600;
+        }
+        /* Выпадающее меню (три точки) */
+        .dropdown {
+            position: relative;
+            display: inline-block;
+        }
+        .dropdown-btn {
+            background: transparent;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: #eaeaea;
+            font-size: 1.4rem;
+            line-height: 1;
+            width: 40px;
+            height: 40px;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+        .dropdown-btn:hover {
+            background: rgba(255, 255, 255, 0.1);
+        }
+        .dropdown-menu {
+            display: none;
+            position: absolute;
+            right: 0;
+            top: 100%;
+            margin-top: 4px;
+            background: #1a1a2e;
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 10px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+            min-width: 180px;
+            overflow: hidden;
+            z-index: 1100;
+        }
+        .dropdown-menu.open {
+            display: block;
+        }
+        .dropdown-item {
+            display: block;
+            width: 100%;
+            padding: 12px 16px;
+            background: transparent;
+            border: none;
+            text-align: left;
+            color: #eaeaea;
+            font-size: 0.9rem;
+            cursor: pointer;
+        }
+        .dropdown-item:hover {
+            background: rgba(255, 255, 255, 0.08);
+        }
+        .dropdown-item-danger {
+            color: #ff6b6b;
+        }
+        .dropdown-item-danger:hover {
+            background: rgba(255, 107, 107, 0.15);
+        }
     </style>
 </head>
 <body>
@@ -190,6 +386,7 @@
         <div class="menu">
             {% if user.is_authenticated %}
                 <span class="username">{{ user.email }}</span>
+                <a href="{% url 'accounts:password_change' %}">Сменить пароль</a>
                 <a href="{% url 'accounts:logout' %}">Выйти</a>
             {% else %}
                 <a href="{% url 'accounts:login' %}">Вход</a>
@@ -199,17 +396,21 @@
     </nav>
 
     <div class="container">
-        <div class="card">
-            {% if messages %}
-                <div class="messages">
-                    {% for message in messages %}
-                        <div class="alert alert-{{ message.tags }}">{{ message }}</div>
-                    {% endfor %}
-                </div>
-            {% endif %}
-
+        <div class="character">
             {% block content %}{% endblock %}
         </div>
     </div>
+
+    {% if messages %}
+        <footer class="footer">
+            <div class="messages">
+                {% for message in messages %}
+                    <div class="alert alert-{{ message.tags }}">{{ message }}</div>
+                {% endfor %}
+            </div>
+        </footer>
+    {% endif %}
+
+    {% block extra_js %}{% endblock %}
 </body>
 </html>

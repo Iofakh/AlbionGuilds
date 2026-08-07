@@ -1,0 +1,40 @@
+{% extends 'accounts/base.html' %}
+
+{% block title %}Добавление персонажа — Albion Guilds{% endblock %}
+
+{% block content %}
+    <h1>Добавление персонажа</h1>
+    <p class="subtitle">Введите имя персонажа строго латиницей</p>
+
+    <form method="post" novalidate>
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+            <ul class="errorlist">
+                {% for error in form.non_field_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+
+        {% for field in form %}
+            <div class="form-group">
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                {{ field }}
+                {% if field.errors %}
+                    <ul class="errorlist">
+                        {% for error in field.errors %}
+                            <li>{{ error }}</li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+            </div>
+        {% endfor %}
+
+        <button type="submit" class="btn">Добавить персонажа</button>
+
+        <div class="links">
+            <a href="{% url 'home' %}">Вернуться на главную</a>
+        </div>
+    </form>
+{% endblock %}

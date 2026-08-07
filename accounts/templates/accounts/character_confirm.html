@@ -1,0 +1,45 @@
+{% extends 'accounts/base.html' %}
+
+{% block title %}Подтверждение персонажа — Albion Guilds{% endblock %}
+
+{% block content %}
+    <h1>Подтверждение персонажа</h1>
+    <p class="subtitle">
+        Введите шестизначный код подтверждения владения персонажем <strong>{{ character.name }}</strong>
+    </p>
+
+    <form method="post" novalidate>
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+            <ul class="errorlist">
+                {% for error in form.non_field_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+
+        {% for field in form %}
+            <div class="form-group">
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                {{ field }}
+                {% if field.errors %}
+                    <ul class="errorlist">
+                        {% for error in field.errors %}
+                            <li>{{ error }}</li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+                {% if field.name == 'code' %}
+                    <div class="help-text">Код действителен в течение 10 минут.</div>
+                {% endif %}
+            </div>
+        {% endfor %}
+
+        <button type="submit" class="btn">Подтвердить владение</button>
+
+        <div class="links">
+            <a href="{% url 'home' %}">Вернуться на главную</a>
+        </div>
+    </form>
+{% endblock %}

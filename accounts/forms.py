@@ -1,9 +1,9 @@
 from django import forms
 from django.contrib.auth import authenticate
-from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.forms import PasswordChangeForm as BasePasswordChangeForm, UserCreationForm
 from django.core.exceptions import ValidationError
 
-from .models import User
+from .models import Character, User
 
 
 class RegistrationForm(UserCreationForm):
@@ -105,15 +105,12 @@ class LoginForm(forms.Form):
 
 
 class VerificationCodeForm(forms.Form):
-    """Форма ввода шестизначного кода подтверждения электронной почты."""
+    """Форма ввода шестизначного кода подтверждения электронной почты.
 
-    email = forms.EmailField(
-        label='Адрес электронной почты',
-        widget=forms.EmailInput(attrs={
-            'class': 'form-control',
-            'placeholder': 'you@example.com',
-        }),
-    )
+    Адрес электронной почты не запрашивается — он передаётся
+    с предыдущей страницы через сессию.
+    """
+
     code = forms.CharField(
         label='Код подтверждения',
         min_length=6,
@@ -149,3 +146,160 @@ class ResendVerificationForm(forms.Form):
             'placeholder': 'you@example.com',
         }),
     )
+
+
+class PasswordChangeForm(BasePasswordChangeForm):
+    """Форма смены пароля текущего пользователя."""
+
+    old_password = forms.CharField(
+        label='Текущий пароль',
+        strip=False,
+        widget=forms.PasswordInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'Ваш текущий пароль',
+            'autocomplete': 'current-password',
+        }),
+    )
+    new_password1 = forms.CharField(
+        label='Новый пароль',
+        strip=False,
+        widget=forms.PasswordInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'Минимум 8 символов',
+            'autocomplete': 'new-password',
+        }),
+    )
+    new_password2 = forms.CharField(
+        label='Подтверждение нового пароля',
+        strip=False,
+        widget=forms.PasswordInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'Повторите новый пароль',
+            'autocomplete': 'new-password',
+        }),
+    )
+
+
+class PasswordResetRequestForm(forms.Form):
+    """Форма запроса сброса пароля — ввод адреса электронной почты."""
+
+    email = forms.EmailField(
+        label='Адрес электронной почты',
+        widget=forms.EmailInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'you@example.com',
+            'autofocus': True,
+        }),
+    )
+
+
+class PasswordResetConfirmForm(forms.Form):
+    """Форма ввода кода из письма и нового пароля с подтверждением.
+
+    Адрес электронной почты не запрашивается — он передаётся
+    с предыдущей страницы через сессию.
+    """
+
+    code = forms.CharField(
+        label='Код из письма',
+        min_length=6,
+        max_length=6,
+        widget=forms.TextInput(attrs={
+            'class': 'form-control',
+            'placeholder': '000000',
+            'inputmode': 'numeric',
+            'pattern': '[0-9]{6}',
+            'maxlength': '6',
+            'autocomplete': 'one-time-code',
+        }),
+        error_messages={
+            'min_length': 'Код должен состоять ровно из 6 цифр.',
+            'max_length': 'Код должен состоять ровно из 6 цифр.',
+        },
+    )
+    new_password1 = forms.CharField(
+        label='Новый пароль',
+        strip=False,
+        widget=forms.PasswordInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'Минимум 8 символов',
+            'autocomplete': 'new-password',
+        }),
+    )
+    new_password2 = forms.CharField(
+        label='Подтверждение нового пароля',
+        strip=False,
+        widget=forms.PasswordInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'Повторите новый пароль',
+            'autocomplete': 'new-password',
+        }),
+    )
+
+    def clean_code(self):
+        code = self.cleaned_data.get('code')
+        if code and not code.isdigit():
+            raise ValidationError('Код должен состоять только из цифр.')
+        return code
+
+    def clean(self):
+        cleaned_data = super().clean()
+        new_password1 = cleaned_data.get('new_password1')
+        new_password2 = cleaned_data.get('new_password2')
+        if new_password1 and new_password2 and new_password1 != new_password2:
+            raise ValidationError('Пароли не совпадают.')
+        return cleaned_data
+
+
+class CharacterAddForm(forms.Form):
+    """Форма добавления персонажа — ввод имени строго латиницей."""
+
+    name = forms.CharField(
+        label='Имя персонажа',
+        max_length=32,
+        widget=forms.TextInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'Например: AlbionHero',
+            'autofocus': True,
+            'autocomplete': 'off',
+        }),
+        error_messages={
+            'required': 'Введите имя персонажа.',
+        },
+    )
+
+    def clean_name(self):
+        name = self.cleaned_data.get('name', '').strip()
+        # Проверка: только латинские буквы, цифры и допустимые символы Albion Online
+        import re
+        if not re.fullmatch(r'[A-Za-z0-9_\-]+', name):
+            raise ValidationError('Имя персонажа должно содержать только латинские буквы, цифры и символы _ -.')
+        return name
+
+
+class CharacterConfirmForm(forms.Form):
+    """Форма подтверждения владения персонажем — ввод кода из файла."""
+
+    code = forms.CharField(
+        label='Код подтверждения',
+        min_length=6,
+        max_length=6,
+        widget=forms.TextInput(attrs={
+            'class': 'form-control',
+            'placeholder': '000000',
+            'inputmode': 'numeric',
+            'pattern': '[0-9]{6}',
+            'maxlength': '6',
+            'autocomplete': 'one-time-code',
+        }),
+        error_messages={
+            'min_length': 'Код должен состоять ровно из 6 цифр.',
+            'max_length': 'Код должен состоять ровно из 6 цифр.',
+        },
+    )
+
+    def clean_code(self):
+        code = self.cleaned_data.get('code')
+        if code and not code.isdigit():
+            raise ValidationError('Код должен состоять только из цифр.')
+        return code

@@ -111,3 +111,76 @@ class User(AbstractBaseUser, PermissionsMixin):
         """Генерирует шестизначный код подтверждения."""
         import secrets
         return f'{secrets.randbelow(1000000):06d}'
+
+
+class Character(models.Model):
+    """Персонаж пользователя в игре Albion Online.
+
+    Имя персонажа указывается строго латиницей. Подключение персонажа
+    требует подтверждения владения шестизначным кодом.
+    """
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='characters',
+        verbose_name='Владелец',
+    )
+    name = models.CharField(
+        'Имя персонажа',
+        max_length=32,
+        help_text='Имя персонажа (только латиница).',
+    )
+    verification_code = models.CharField(
+        'Код подтверждения',
+        max_length=6,
+        blank=True,
+        default='',
+        help_text='Шестизначный код подтверждения владения персонажем.',
+    )
+    verification_code_created_at = models.DateTimeField(
+        'Дата создания кода подтверждения',
+        null=True,
+        blank=True,
+        help_text='Время создания кода подтверждения владения персонажем.',
+    )
+    confirmed = models.BooleanField(
+        'Подтверждён',
+        default=False,
+        help_text='Указывает, подтверждено ли владение персонажем.',
+    )
+    date_joined = models.DateTimeField('Дата добавления', auto_now_add=True)
+
+    # Статистика Fame (заполняется при обращении к внешнему API)
+    fame_pve = models.BigIntegerField('Fame PvE', default=0)
+    fame_pvp = models.BigIntegerField('Fame PvP', default=0)
+    fame_gathering = models.BigIntegerField('Fame Gathering', default=0)
+    fame_crafting = models.BigIntegerField('Fame Crafting', default=0)
+
+    # Социальная информация (заполняется при обращении к внешнему API)
+    guild = models.CharField(
+        'Гильдия',
+        max_length=64,
+        default='AnyGuild',
+        help_text='Название гильдии персонажа.',
+    )
+    alliance = models.CharField(
+        'Альянс',
+        max_length=64,
+        default='AnyAlliance',
+        help_text='Название альянса персонажа.',
+    )
+
+    class Meta:
+        verbose_name = 'Персонаж'
+        verbose_name_plural = 'Персонажи'
+        ordering = ['date_joined']
+
+    def __str__(self):
+        return self.name
+
+    @staticmethod
+    def generate_verification_code():
+        """Генерирует шестизначный код подтверждения."""
+        import secrets
+        return f'{secrets.randbelow(1000000):06d}'

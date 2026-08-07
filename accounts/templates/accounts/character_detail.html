@@ -1,0 +1,83 @@
+{% extends 'accounts/base.html' %}
+{% load humanize %}
+
+{% block title %}{{ character.name }} — Albion Guilds{% endblock %}
+
+{% block content %}
+    <div class="character-detail">
+        <div class="detail-header">
+            <h1>{{ character.name }}</h1>
+            <div class="dropdown">
+                <button class="dropdown-btn" type="button" aria-label="Меню персонажа">⋮</button>
+                <div class="dropdown-menu" id="character-menu">
+                    <form method="post"
+                          action="{% url 'accounts:delete_character' character.name %}"
+                          onsubmit="return confirm('Удалить персонажа {{ character.name }}?');">
+                        {% csrf_token %}
+                        <button type="submit" class="dropdown-item dropdown-item-danger">Удалить персонажа</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <div class="detail-section">
+            <h2>Fame</h2>
+            <div class="fame-grid">
+                <div class="fame-item">
+                    <span class="fame-label">PvE</span>
+                    <span class="fame-value">{{ character.fame_pve|intcomma }}</span>
+                </div>
+                <div class="fame-item">
+                    <span class="fame-label">PvP</span>
+                    <span class="fame-value">{{ character.fame_pvp|intcomma }}</span>
+                </div>
+                <div class="fame-item">
+                    <span class="fame-label">Gathering</span>
+                    <span class="fame-value">{{ character.fame_gathering|intcomma }}</span>
+                </div>
+                <div class="fame-item">
+                    <span class="fame-label">Crafting</span>
+                    <span class="fame-value">{{ character.fame_crafting|intcomma }}</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="detail-section">
+            <h2>Social</h2>
+            <div class="social-list">
+                <div class="social-item">
+                    <span class="social-label">Guild</span>
+                    <span class="social-value">{{ character.guild }}</span>
+                </div>
+                <div class="social-item">
+                    <span class="social-label">Alliance</span>
+                    <span class="social-value">{{ character.alliance }}</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="links">
+            <a href="{% url 'home' %}">Вернуться к персонажам</a>
+        </div>
+    </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        var btn = document.querySelector('.dropdown-btn');
+        var menu = document.getElementById('character-menu');
+        if (btn && menu) {
+            btn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                menu.classList.toggle('open');
+            });
+            document.addEventListener('click', function (e) {
+                if (!menu.contains(e.target)) {
+                    menu.classList.remove('open');
+                }
+            });
+        }
+    });
+</script>
+{% endblock %}

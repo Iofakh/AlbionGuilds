@@ -35,6 +35,7 @@
 
         <div class="links">
             Нет аккаунта? <a href="{% url 'accounts:register' %}">Зарегистрироваться</a><br>
+            <a href="{% url 'accounts:password_reset_request' %}">Забыли пароль?</a><br>
             Не подтвердили почту? <a href="{% url 'accounts:resend_verification' %}">Отправить письмо повторно</a>
         </div>
     </form>
