@@ -2,26 +2,69 @@ import os
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.cache import cache
+from django.core.mail import send_mail
 from django.utils import timezone
 
 # Срок действия кода подтверждения (в минутах)
 VERIFICATION_CODE_TTL = timedelta(minutes=10)
 
-# Директория для временного хранения «писем» при эмуляции отправки
-MAILS_DIR = settings.BASE_DIR / 'mails'
-
 # Директория для хранения кодов подтверждения владения персонажем
+# (эмуляция доставки кода «в игре» — реальный канал появится с интеграцией API)
 CHARACTERS_DIR = settings.BASE_DIR / 'characters'
 
+# --- Защита от подбора кодов подтверждения -------------------------------
+# Лимит неудачных попыток ввода кода и длительность блокировки.
+CODE_ATTEMPTS_LIMIT = 5
+CODE_ATTEMPTS_LOCKOUT = timedelta(minutes=15)
 
-def _safe_filename(email):
-    """Преобразует email в безопасное имя файла.
 
-    В Linux символ @ допустим в именах файлов, поэтому адрес почты
-    используется как есть. Защищаемся лишь от недопустимого символа '/'.
+def _client_ip(request):
+    """IP-адрес клиента (для ключей rate-limit)."""
+    return request.META.get('REMOTE_ADDR', 'unknown')
+
+
+def is_code_input_blocked(request, scope):
+    """Проверяет, не исчерпан ли лимит попыток ввода кода для клиента.
+
+    `scope` — область применения (например, 'verify_email'), чтобы лимиты
+    разных форм не блокировали друг друга.
     """
-    return email.replace('/', '_')
+    key = f'code_attempts:{scope}:{_client_ip(request)}'
+    return cache.get(key, 0) >= CODE_ATTEMPTS_LIMIT
 
+
+def register_failed_code_attempt(request, scope):
+    """Учитывает неудачную попытку ввода кода; при достижении лимита
+    включает блокировку на CODE_ATTEMPTS_LOCKOUT."""
+    key = f'code_attempts:{scope}:{_client_ip(request)}'
+    attempts = cache.get(key, 0) + 1
+    cache.set(key, attempts, int(CODE_ATTEMPTS_LOCKOUT.total_seconds()))
+
+
+def clear_code_attempts(request, scope):
+    """Сбрасывает счётчик неудачных попыток после успешного ввода кода."""
+    cache.delete(f'code_attempts:{scope}:{_client_ip(request)}')
+
+
+# --- Доставка писем -------------------------------------------------------
+
+def _deliver_mail(to_email, subject, message):
+    """Отправляет письмо через настроенный в settings бэкенд почты.
+
+    В режиме разработки (console backend) письмо печатается в консоль,
+    в production (MAIL_BACKEND=smtp) — отправляется по SMTP.
+    """
+    send_mail(
+        subject=subject,
+        message=message,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[to_email],
+        fail_silently=False,
+    )
+
+
+# --- Коды подтверждения ---------------------------------------------------
 
 def _generate_and_save_code(user):
     """Генерирует шестизначный код и сохраняет его пользователю."""
@@ -32,31 +75,8 @@ def _generate_and_save_code(user):
     return code
 
 
-def _write_mail_file(user, subject, message, sent_at):
-    """Создаёт файл-«письмо» в папке mails для эмуляции отправки.
-
-    В имени файла указываем адрес почты и время отправки
-    в формате ГГГГММДДЧЧММСС.
-    """
-    os.makedirs(MAILS_DIR, exist_ok=True)
-    sent_at_local = timezone.localtime(sent_at)
-    filename = f'{_safe_filename(user.email)}_{sent_at_local:%Y%m%d%H%M%S}.txt'
-    filepath = os.path.join(MAILS_DIR, filename)
-    with open(filepath, 'w', encoding='utf-8') as f:
-        f.write(f'Кому: {user.email}\n')
-        f.write(f'Тема: {subject}\n')
-        f.write('=' * 50 + '\n\n')
-        f.write(message)
-        f.write('\n')
-
-
 def send_verification_email(user, request=None):
-    """Отправляет пользователю письмо с кодом подтверждения почты.
-
-    Вместо реальной отправки создаёт файл в папке mails/ с именем,
-    соответствующим адресу почты и времени отправки. Это временная
-    эмуляция для разработки.
-    """
+    """Отправляет пользователю письмо с кодом подтверждения почты."""
     code = _generate_and_save_code(user)
 
     subject = 'Код подтверждения — Albion Guilds'
@@ -69,17 +89,19 @@ def send_verification_email(user, request=None):
         f'Если вы не регистрировались, просто проигнорируйте это письмо.\n\n'
         f'С уважением, команда Albion Guilds.'
     )
-    _write_mail_file(user, subject, message, user.verification_code_created_at)
+    _deliver_mail(user.email, subject, message)
 
 
 def send_password_reset_email(user, request=None):
     """Отправляет пользователю письмо с кодом для сброса пароля.
 
-    Вместо реальной отправки создаёт файл в папке mails/ с именем,
-    соответствующим адресу почты и времени отправки. Это временная
-    эмуляция для разработки.
+    Код хранится отдельно от кода подтверждения почты
+    (поле password_reset_code), чтобы один запрос не затирал другой.
     """
-    code = _generate_and_save_code(user)
+    code = user.generate_verification_code()
+    user.password_reset_code = code
+    user.password_reset_code_created_at = timezone.now()
+    user.save(update_fields=['password_reset_code', 'password_reset_code_created_at'])
 
     subject = 'Сброс пароля — Albion Guilds'
     message = (
@@ -92,7 +114,7 @@ def send_password_reset_email(user, request=None):
         f'Если вы не запрашивали сброс пароля, просто проигнорируйте это письмо.\n\n'
         f'С уважением, команда Albion Guilds.'
     )
-    _write_mail_file(user, subject, message, user.verification_code_created_at)
+    _deliver_mail(user.email, subject, message)
 
 
 def send_character_verification_code(character):
@@ -124,32 +146,20 @@ def send_character_verification_code(character):
 
 
 def fetch_character_stats(character):
-    """Заполняет статистику персонажа по внешнему API.
+    """Возвращает статистику персонажа; заглушка до подключения игрового API.
 
-    Вызывается при открытии подробной страницы персонажа. На данный момент
-    это заглушка: вместо реального HTTP-запроса к игровому API данные
-    заполняются значениями по умолчанию (Fame = 0, Guild/Alliance =
-    'AnyGuild'/'AnyAlliance'). При подключении реального API здесь будет
-    выполняться запрос по имени персонажа.
+    Вызывается при открытии подробной страницы персонажа. Реального HTTP-запроса
+    к внешнему API пока нет, поэтому данные НЕ изменяются: возвращается текущее
+    состояние полей модели (без записи в БД). При подключении боевого API
+    (см. адаптер AlbionAPI, план фаза 1) функция будет дополнена запросом
+    по имени персонажа и сохранением актуальных данных.
     """
-    # TODO: реальный HTTP-запрос к внешнему API Albion Online по character.name
-    data = {
-        'fame_pve': 0,
-        'fame_pvp': 0,
-        'fame_gathering': 0,
-        'fame_crafting': 0,
-        'guild': 'AnyGuild',
-        'alliance': 'AnyAlliance',
+    # TODO (фаза 1): реальный запрос к внешнему API Albion Online по character.name.
+    return {
+        'fame_pve': character.fame_pve,
+        'fame_pvp': character.fame_pvp,
+        'fame_gathering': character.fame_gathering,
+        'fame_crafting': character.fame_crafting,
+        'guild': character.guild,
+        'alliance': character.alliance,
     }
-
-    character.fame_pve = data['fame_pve']
-    character.fame_pvp = data['fame_pvp']
-    character.fame_gathering = data['fame_gathering']
-    character.fame_crafting = data['fame_crafting']
-    character.guild = data['guild']
-    character.alliance = data['alliance']
-    character.save(update_fields=[
-        'fame_pve', 'fame_pvp', 'fame_gathering', 'fame_crafting',
-        'guild', 'alliance',
-    ])
-    return data

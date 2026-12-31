@@ -1,9 +1,7 @@
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import ValidationError
 from django.shortcuts import redirect, render
-from django.urls import reverse
 from django.utils import timezone
 
 from .forms import (
@@ -20,7 +18,10 @@ from .forms import (
 from .models import Character, User
 from .utils import (
     VERIFICATION_CODE_TTL,
+    clear_code_attempts,
     fetch_character_stats,
+    is_code_input_blocked,
+    register_failed_code_attempt,
     send_character_verification_code,
     send_password_reset_email,
     send_verification_email,
@@ -137,27 +138,40 @@ def password_reset_confirm_view(request):
         return redirect('accounts:password_reset_request')
 
     form = PasswordResetConfirmForm(request.POST or None)
-    if request.method == 'POST' and form.is_valid():
+    blocked = request.method == 'POST' and is_code_input_blocked(request, 'password_reset')
+
+    if blocked:
+        messages.error(
+            request,
+            'Превышено число попыток ввода кода. Повторите через 15 минут.',
+        )
+    elif request.method == 'POST' and form.is_valid():
         code = form.cleaned_data['code']
         user = User.objects.filter(email=email).first()
 
         if user is None:
             form.add_error(None, 'Пользователь с таким адресом электронной почты не найден.')
-        elif not user.verification_code:
+        elif not user.password_reset_code:
             form.add_error(None, 'Для этого адреса не отправлен код для сброса пароля.')
-        elif user.verification_code_created_at is None or \
-                timezone.now() > user.verification_code_created_at + VERIFICATION_CODE_TTL:
+        elif user.password_reset_code_created_at is None or \
+                timezone.now() > user.password_reset_code_created_at + VERIFICATION_CODE_TTL:
             form.add_error(None, 'Срок действия кода истёк. Запросите новый код.')
-        elif user.verification_code != code:
+        elif user.password_reset_code != code:
             form.add_error('code', 'Неверный код для сброса пароля.')
         else:
             # Код верный — устанавливаем новый пароль
             user.set_password(form.cleaned_data['new_password1'])
-            user.verification_code = ''
-            user.verification_code_created_at = None
-            user.save(update_fields=['password', 'verification_code', 'verification_code_created_at'])
+            user.password_reset_code = ''
+            user.password_reset_code_created_at = None
+            user.save(update_fields=[
+                'password', 'password_reset_code', 'password_reset_code_created_at',
+            ])
+            clear_code_attempts(request, 'password_reset')
             messages.success(request, 'Пароль успешно изменён. Теперь вы можете войти.')
             return redirect('accounts:login')
+
+        # Любая ветка без успешного завершения — считаем неудачной попыткой
+        register_failed_code_attempt(request, 'password_reset')
 
     return render(request, 'accounts/password_reset_confirm.html', {'form': form, 'email': email})
 
@@ -171,8 +185,14 @@ def verify_email_view(request):
         return redirect('accounts:register')
 
     form = VerificationCodeForm(request.POST or None)
+    blocked = request.method == 'POST' and is_code_input_blocked(request, 'verify_email')
 
-    if request.method == 'POST' and form.is_valid():
+    if blocked:
+        messages.error(
+            request,
+            'Превышено число попыток ввода кода. Повторите через 15 минут.',
+        )
+    elif request.method == 'POST' and form.is_valid():
         code = form.cleaned_data['code']
         user = User.objects.filter(email=email).first()
 
@@ -194,8 +214,12 @@ def verify_email_view(request):
             user.verification_code = ''
             user.verification_code_created_at = None
             user.save(update_fields=['email_verified', 'verification_code', 'verification_code_created_at'])
+            clear_code_attempts(request, 'verify_email')
             messages.success(request, 'Электронная почта успешно подтверждена! Теперь вы можете войти.')
             return render(request, 'accounts/verification_success.html')
+
+        # Любая ветка без успешного завершения — считаем неудачной попыткой
+        register_failed_code_attempt(request, 'verify_email')
 
     return render(request, 'accounts/verify_email.html', {'form': form, 'email': email})
 
@@ -203,7 +227,14 @@ def verify_email_view(request):
 def resend_verification_view(request):
     """Повторная отправка письма с подтверждением почты."""
     form = ResendVerificationForm(request.POST or None)
-    if request.method == 'POST' and form.is_valid():
+    blocked = request.method == 'POST' and is_code_input_blocked(request, 'resend_verification')
+
+    if blocked:
+        messages.error(
+            request,
+            'Слишком много запросов повторной отправки. Повторите через 15 минут.',
+        )
+    elif request.method == 'POST' and form.is_valid():
         email = form.cleaned_data['email'].lower()
         user = User.objects.filter(email=email, email_verified=False).first()
 
@@ -218,6 +249,8 @@ def resend_verification_view(request):
                 request,
                 'Не удалось найти неподтверждённый аккаунт с таким адресом электронной почты.',
             )
+
+        register_failed_code_attempt(request, 'resend_verification')
 
     return render(request, 'accounts/resend_verification.html', {'form': form})
 
@@ -267,7 +300,14 @@ def confirm_character_view(request):
         return redirect('accounts:add_character')
 
     form = CharacterConfirmForm(request.POST or None)
-    if request.method == 'POST' and form.is_valid():
+    blocked = request.method == 'POST' and is_code_input_blocked(request, 'character_confirm')
+
+    if blocked:
+        messages.error(
+            request,
+            'Превышено число попыток ввода кода. Повторите через 15 минут.',
+        )
+    elif request.method == 'POST' and form.is_valid():
         code = form.cleaned_data['code']
 
         if not character.verification_code:
@@ -283,8 +323,12 @@ def confirm_character_view(request):
             character.verification_code_created_at = None
             character.save(update_fields=['confirmed', 'verification_code', 'verification_code_created_at'])
             request.session.pop('confirm_character_id', None)
+            clear_code_attempts(request, 'character_confirm')
             messages.success(request, f'Персонаж {character.name} успешно подключён!')
             return redirect('home')
+
+        # Любая ветка без успешного завершения — считаем неудачной попыткой
+        register_failed_code_attempt(request, 'character_confirm')
 
     return render(request, 'accounts/character_confirm.html', {'form': form, 'character': character})
 

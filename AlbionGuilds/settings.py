@@ -26,7 +26,12 @@ load_dotenv(BASE_DIR / '.env')
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-d%!$hmq-w0ago!(&wl8dts_zm8pju7zkj@=h#j!$9r)!th)d@r')
+# Ключ только из переменной окружения (.env); дефолта намеренно нет.
+SECRET_KEY = os.getenv('SECRET_KEY', '')
+if not SECRET_KEY:
+    raise RuntimeError(
+        'SECRET_KEY не задан. Создайте файл .env (см. .env.example) и укажите в нём SECRET_KEY.'
+    )
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv('DEBUG', 'True').lower() in ('true', '1', 'yes')
@@ -164,28 +169,20 @@ CORS_ALLOWED_ORIGINS = os.getenv(
 ).split(',')
 
 
-# Email
+# Email (настройки отправки)
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
-# В режиме разработки письма выводятся в консоль.
-# Для отправки реальных писем задайте переменные окружения SMTP_HOST, SMTP_PORT,
-# SMTP_USER, SMTP_PASSWORD и SMTP_USE_TLS, а также установите MAIL_BACKEND=smtp.
+# В режиме разработки (MAIL_BACKEND не задан или равен console) письма выводятся в консоль.
+# Для отправки реальных писем задайте MAIL_BACKEND=smtp и переменные SMTP_HOST,
+# SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_USE_TLS.
 
 _use_smtp = os.getenv('MAIL_BACKEND', '').lower() == 'smtp'
 
 if _use_smtp:
-    MAILERS = {
-        'default': {
-            'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
-            'HOST': os.getenv('SMTP_HOST', 'smtp.gmail.com'),
-            'PORT': int(os.getenv('SMTP_PORT', '587')),
-            'USERNAME': os.getenv('SMTP_USER', ''),
-            'PASSWORD': os.getenv('SMTP_PASSWORD', ''),
-            'USE_TLS': os.getenv('SMTP_USE_TLS', 'True').lower() in ('true', '1', 'yes'),
-        },
-    }
+    EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+    EMAIL_HOST = os.getenv('SMTP_HOST', 'smtp.gmail.com')
+    EMAIL_PORT = int(os.getenv('SMTP_PORT', '587'))
+    EMAIL_HOST_USER = os.getenv('SMTP_USER', '')
+    EMAIL_HOST_PASSWORD = os.getenv('SMTP_PASSWORD', '')
+    EMAIL_USE_TLS = os.getenv('SMTP_USE_TLS', 'True').lower() in ('true', '1', 'yes')
 else:
-    MAILERS = {
-        'default': {
-            'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-        },
-    }
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'

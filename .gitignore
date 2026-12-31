@@ -1,0 +1,21 @@
+# Секреты и локальная конфигурация
+.env
+
+# Рабочие данные: эмуляция писем и коды подтверждения владения персонажем
+mails/
+characters/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Django
+staticfiles/
+db.sqlite3
+*.sqlite3
+
+# IDE
+.idea/
+.vscode/

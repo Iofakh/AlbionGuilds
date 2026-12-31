@@ -81,6 +81,19 @@ class User(AbstractBaseUser, PermissionsMixin):
         blank=True,
         help_text='Время отправки кода подтверждения для контроля срока его действия.',
     )
+    password_reset_code = models.CharField(
+        'Код сброса пароля',
+        max_length=6,
+        blank=True,
+        default='',
+        help_text='Шестизначный код для сброса пароля.',
+    )
+    password_reset_code_created_at = models.DateTimeField(
+        'Дата создания кода сброса пароля',
+        null=True,
+        blank=True,
+        help_text='Время отправки кода сброса пароля для контроля срока его действия.',
+    )
     is_staff = models.BooleanField(
         'Статус персонала',
         default=False,
@@ -175,6 +188,12 @@ class Character(models.Model):
         verbose_name = 'Персонаж'
         verbose_name_plural = 'Персонажи'
         ordering = ['date_joined']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'name'],
+                name='unique_character_name_per_user',
+            ),
+        ]
 
     def __str__(self):
         return self.name

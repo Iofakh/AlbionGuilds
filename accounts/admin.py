@@ -16,6 +16,7 @@ class UserAdmin(BaseUserAdmin):
         ('Идентификатор', {'fields': ('internal_id',)}),
         ('Статус подтверждения', {'fields': ('email_verified',)}),
         ('Код подтверждения', {'fields': ('verification_code', 'verification_code_created_at')}),
+        ('Код сброса пароля', {'fields': ('password_reset_code', 'password_reset_code_created_at')}),
         ('Права доступа', {'fields': ('is_active', 'is_staff', 'is_superuser', 'groups', 'user_permissions')}),
         ('Важные даты', {'fields': ('last_login', 'date_joined')}),
     )
@@ -27,4 +28,8 @@ class UserAdmin(BaseUserAdmin):
         }),
     )
 
-    readonly_fields = ('internal_id', 'verification_code', 'verification_code_created_at', 'date_joined', 'last_login')
+    readonly_fields = (
+        'internal_id', 'verification_code', 'verification_code_created_at',
+        'password_reset_code', 'password_reset_code_created_at',
+        'date_joined', 'last_login',
+    )
