@@ -174,6 +174,15 @@ class Character(models.Model):
         related_name='members',
         verbose_name='Гильдия',
     )
+    role = models.ForeignKey(
+        'guilds.GuildRole',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='characters',
+        verbose_name='Роль',
+        help_text='Роль в гильдии; NULL = рекрут.',
+    )
     date_joined = models.DateTimeField('Дата добавления', auto_now_add=True)
 
     # Снимки Fame из gameinfo (заполняются при синхронизации)

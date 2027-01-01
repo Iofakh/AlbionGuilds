@@ -500,6 +500,45 @@ class CharacterModelTests(TestCase):
         self.assertTrue(Character.objects.filter(id=character.id).exists())
 
 
+class CharacterRoleTests(TestCase):
+    """Character.role: NULL = рекрут, назначение роли, SET_NULL-семантика."""
+
+    def setUp(self):
+        from guilds.models import Guild, GuildRole
+        self.GuildRole = GuildRole
+        self.guild = Guild.objects.create(gi_id='g1', gi_name='TestGuild')
+
+    def test_role_null_by_default(self):
+        """Рекрут — NULL-роль, строки БД не требует."""
+        character = Character.objects.create(name='Recruit')
+        self.assertIsNone(character.role)
+
+    def test_assign_role_and_reverse_relation(self):
+        role = self.GuildRole.objects.create(guild=self.guild, name='Офицер')
+        character = Character.objects.create(name='Hero', guild=self.guild, role=role)
+        self.assertEqual(character.role, role)
+        self.assertSequenceEqual(list(role.characters.all()), [character])
+
+    def test_role_deletion_unbinds_character(self):
+        """Удаление роли = понижение до рекрута (SET_NULL), персонаж живёт."""
+        role = self.GuildRole.objects.create(guild=self.guild, name='Офицер')
+        character = Character.objects.create(name='Hero', guild=self.guild, role=role)
+        role.delete()
+        character.refresh_from_db()
+        self.assertIsNone(character.role)
+        self.assertTrue(Character.objects.filter(id=character.id).exists())
+
+    def test_guild_deletion_cascades_role_and_unbinds_character(self):
+        """Удаление гильдии: роли CASCADE, персонаж разбиндится (SET_NULL)."""
+        role = self.GuildRole.objects.create(guild=self.guild, name='Офицер')
+        character = Character.objects.create(name='Hero', guild=self.guild, role=role)
+        self.guild.delete()
+        character.refresh_from_db()
+        self.assertIsNone(character.guild)
+        self.assertIsNone(character.role)
+        self.assertFalse(self.GuildRole.objects.filter(pk=role.pk).exists())
+
+
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
 class CodeInputRateLimitTests(TestCase):
     """Защита от подбора 6-значных кодов (баг 0.5): лимит попыток → блокировка."""

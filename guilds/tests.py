@@ -8,7 +8,7 @@
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
-from .models import Alliance, Guild, Region
+from .models import Alliance, Guild, GuildRole, Region
 
 
 class AllianceModelTests(TestCase):
@@ -75,3 +75,93 @@ class GuildModelTests(TestCase):
         g.refresh_from_db()
         self.assertIsNone(g.alliance)
         self.assertTrue(Guild.objects.filter(pk=g.pk).exists())  # гильдия жива
+
+
+class GuildRoleModelTests(TestCase):
+    """Модель GuildRole: уникальность имени, одна роль-глава, CASCADE."""
+
+    def setUp(self):
+        self.guild = Guild.objects.create(gi_id='gid1', gi_name='Water Crow Order')
+
+    def test_create_defaults(self):
+        role = GuildRole.objects.create(guild=self.guild, name='Офицер')
+        self.assertFalse(role.is_leader)  # default
+        self.assertEqual(str(role), 'Офицер')
+
+    def test_role_name_unique_per_guild(self):
+        GuildRole.objects.create(guild=self.guild, name='Офицер')
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            GuildRole.objects.create(guild=self.guild, name='Офицер')
+
+    def test_same_role_name_different_guilds_allowed(self):
+        GuildRole.objects.create(guild=self.guild, name='Офицер')
+        other = Guild.objects.create(gi_id='gid2', gi_name='Other')
+        role = GuildRole.objects.create(guild=other, name='Офицер')
+        self.assertEqual(role.guild, other)
+
+    def test_only_one_leader_role_per_guild(self):
+        GuildRole.objects.create(guild=self.guild, name='Глава', is_leader=True)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            GuildRole.objects.create(guild=self.guild, name='Со-глава', is_leader=True)
+
+    def test_multiple_custom_roles_allowed(self):
+        GuildRole.objects.create(guild=self.guild, name='Офицер')
+        GuildRole.objects.create(guild=self.guild, name='Ветеран')
+        self.assertEqual(self.guild.roles.count(), 2)
+
+    def test_roles_cascade_on_guild_delete(self):
+        GuildRole.objects.create(guild=self.guild, name='Офицер')
+        self.guild.delete()
+        self.assertEqual(GuildRole.objects.count(), 0)
+
+    def test_create_base_roles_creates_leader_role(self):
+        self.guild.create_base_roles()
+        self.assertEqual(self.guild.roles.count(), 1)
+        role = self.guild.roles.get()
+        self.assertEqual(role.name, 'Глава')
+        self.assertTrue(role.is_leader)
+
+    def test_create_base_roles_idempotent(self):
+        self.guild.create_base_roles()
+        self.guild.create_base_roles()
+        self.assertEqual(self.guild.roles.count(), 1)
+
+
+class GuildLeaderTests(TestCase):
+    """Guild.leader: назначение, SET_NULL, led_guilds, два главенства (grace)."""
+
+    def setUp(self):
+        from accounts.models import Character
+        self.Character = Character
+        self.guild = Guild.objects.create(gi_id='gid1', gi_name='Water Crow Order')
+
+    def test_leader_default_null(self):
+        self.assertIsNone(self.guild.leader)
+
+    def test_assign_leader_and_reverse_relation(self):
+        c = self.Character.objects.create(name='Boss', guild=self.guild)
+        self.guild.leader = c
+        self.guild.save()
+        self.guild.refresh_from_db()
+        self.assertEqual(self.guild.leader, c)
+        self.assertSequenceEqual(list(c.led_guilds.all()), [self.guild])
+
+    def test_character_deletion_clears_leader(self):
+        """Удаление персонажа = гильдия без главы (SET_NULL), гильдия жива."""
+        c = self.Character.objects.create(name='Boss', guild=self.guild)
+        self.guild.leader = c
+        self.guild.save()
+        c.delete()
+        self.guild.refresh_from_db()
+        self.assertIsNone(self.guild.leader)
+        self.assertTrue(Guild.objects.filter(pk=self.guild.pk).exists())
+
+    def test_character_can_lead_two_guilds(self):
+        """Grace-период: временно допустимо два главенства (дизайн 01.01.2027)."""
+        other = Guild.objects.create(gi_id='gid2', gi_name='Other')
+        c = self.Character.objects.create(name='Boss')
+        self.guild.leader = c
+        self.guild.save()
+        other.leader = c
+        other.save()
+        self.assertEqual(c.led_guilds.count(), 2)
