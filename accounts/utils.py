@@ -1,4 +1,3 @@
-import os
 from datetime import timedelta
 
 from django.conf import settings
@@ -8,10 +7,6 @@ from django.utils import timezone
 
 # Срок действия кода подтверждения (в минутах)
 VERIFICATION_CODE_TTL = timedelta(minutes=10)
-
-# Директория для хранения кодов подтверждения владения персонажем
-# (эмуляция доставки кода «в игре» — реальный канал появится с интеграцией API)
-CHARACTERS_DIR = settings.BASE_DIR / 'characters'
 
 # --- Защита от подбора кодов подтверждения -------------------------------
 # Лимит неудачных попыток ввода кода и длительность блокировки.
@@ -115,51 +110,3 @@ def send_password_reset_email(user, request=None):
         f'С уважением, команда Albion Guilds.'
     )
     _deliver_mail(user.email, subject, message)
-
-
-def send_character_verification_code(character):
-    """Генерирует код подтверждения владения персонажем и создаёт файл.
-
-    Вместо реального обращения к игровому API создаёт текстовый файл
-    с шестизначным кодом в папке characters/. Это временная заглушка
-    скрипта подтверждения владения персонажем для разработки.
-    """
-    code = character.generate_verification_code()
-    character.verification_code = code
-    character.verification_code_created_at = timezone.now()
-    character.save(update_fields=['verification_code', 'verification_code_created_at'])
-
-    os.makedirs(CHARACTERS_DIR, exist_ok=True)
-    created_at_local = timezone.localtime(character.verification_code_created_at)
-    safe_name = character.name.replace('/', '_')
-    filename = f'{safe_name}_{created_at_local:%Y%m%d%H%M%S}.txt'
-    filepath = os.path.join(CHARACTERS_DIR, filename)
-    with open(filepath, 'w', encoding='utf-8') as f:
-        f.write(f'Персонаж: {character.name}\n')
-        f.write(f'Пользователь: {character.user.email}\n')
-        f.write('=' * 50 + '\n\n')
-        f.write(f'Код подтверждения владения персонажем:\n\n')
-        f.write(f'{code}\n\n')
-        f.write('Введите этот код на сайте Albion Guilds, чтобы подтвердить владение персонажем.\n')
-        f.write('Код действителен в течение 10 минут.\n')
-    return code
-
-
-def fetch_character_stats(character):
-    """Возвращает статистику персонажа; заглушка до подключения игрового API.
-
-    Вызывается при открытии подробной страницы персонажа. Реального HTTP-запроса
-    к внешнему API пока нет, поэтому данные НЕ изменяются: возвращается текущее
-    состояние полей модели (без записи в БД). При подключении боевого API
-    (см. адаптер AlbionAPI, план фаза 1) функция будет дополнена запросом
-    по имени персонажа и сохранением актуальных данных.
-    """
-    # TODO (фаза 1): реальный запрос к внешнему API Albion Online по character.name.
-    return {
-        'fame_pve': character.fame_pve,
-        'fame_pvp': character.fame_pvp,
-        'fame_gathering': character.fame_gathering,
-        'fame_crafting': character.fame_crafting,
-        'guild': character.guild,
-        'alliance': character.alliance,
-    }

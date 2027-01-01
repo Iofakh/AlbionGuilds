@@ -127,61 +127,67 @@ class User(AbstractBaseUser, PermissionsMixin):
 
 
 class Character(models.Model):
-    """Персонаж пользователя в игре Albion Online.
+    """Персонаж в игре Albion Online.
 
-    Имя персонажа указывается строго латиницей. Подключение персонажа
-    требует подтверждения владения шестизначным кодом.
+    Персонажи создаются из данных gameinfo: при синхронизации ростера гильдии
+    или через поиск при добавлении персонажа на сайте. Привязка к аккаунту
+    пользователя (`user`) происходит только после верификации владения
+    (игровая почта); до этого персонаж не привязан (`user=NULL`).
+    `requested_by` — лишь заявитель, прав не даёт.
     """
 
     user = models.ForeignKey(
         User,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name='characters',
         verbose_name='Владелец',
+    )
+    requested_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='requested_characters',
+        verbose_name='Заявитель',
+        help_text='Пользователь, добавивший персонажа через поиск. Не привязка.',
+    )
+    gi_player_id = models.CharField(
+        'Gameinfo Id',
+        max_length=32,
+        unique=True,
+        null=True,
+        blank=True,
+        help_text='Идентификатор персонажа в gameinfo (ключ синхронизации).',
     )
     name = models.CharField(
         'Имя персонажа',
         max_length=32,
         help_text='Имя персонажа (только латиница).',
     )
-    verification_code = models.CharField(
-        'Код подтверждения',
-        max_length=6,
-        blank=True,
-        default='',
-        help_text='Шестизначный код подтверждения владения персонажем.',
-    )
-    verification_code_created_at = models.DateTimeField(
-        'Дата создания кода подтверждения',
+    guild = models.ForeignKey(
+        'guilds.Guild',
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        help_text='Время создания кода подтверждения владения персонажем.',
-    )
-    confirmed = models.BooleanField(
-        'Подтверждён',
-        default=False,
-        help_text='Указывает, подтверждено ли владение персонажем.',
+        related_name='members',
+        verbose_name='Гильдия',
     )
     date_joined = models.DateTimeField('Дата добавления', auto_now_add=True)
 
-    # Статистика Fame (заполняется при обращении к внешнему API)
-    fame_pve = models.BigIntegerField('Fame PvE', default=0)
-    fame_pvp = models.BigIntegerField('Fame PvP', default=0)
-    fame_gathering = models.BigIntegerField('Fame Gathering', default=0)
-    fame_crafting = models.BigIntegerField('Fame Crafting', default=0)
-
-    # Социальная информация (заполняется при обращении к внешнему API)
-    guild = models.CharField(
-        'Гильдия',
-        max_length=64,
-        default='AnyGuild',
-        help_text='Название гильдии персонажа.',
+    # Снимки Fame из gameinfo (заполняются при синхронизации)
+    gi_kill_fame = models.BigIntegerField('Kill Fame (снимок API)', default=0)
+    gi_death_fame = models.BigIntegerField('Death Fame (снимок API)', default=0)
+    gi_fame_ratio = models.DecimalField(
+        'Fame Ratio (снимок API)', max_digits=4, decimal_places=2,
+        null=True, blank=True,
     )
-    alliance = models.CharField(
-        'Альянс',
-        max_length=64,
-        default='AnyAlliance',
-        help_text='Название альянса персонажа.',
+    lifetime_statistics = models.JSONField(
+        'Lifetime-статистика (снимок API)',
+        null=True,
+        blank=True,
+        help_text='LifetimeStatistics из gameinfo (включает Timestamp снимка).',
     )
 
     class Meta:
@@ -197,9 +203,3 @@ class Character(models.Model):
 
     def __str__(self):
         return self.name
-
-    @staticmethod
-    def generate_verification_code():
-        """Генерирует шестизначный код подтверждения."""
-        import secrets
-        return f'{secrets.randbelow(1000000):06d}'

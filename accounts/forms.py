@@ -3,7 +3,9 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.forms import PasswordChangeForm as BasePasswordChangeForm, UserCreationForm
 from django.core.exceptions import ValidationError
 
-from .models import Character, User
+from guilds.models import Region
+
+from .models import User
 
 
 class RegistrationForm(UserCreationForm):
@@ -251,8 +253,12 @@ class PasswordResetConfirmForm(forms.Form):
         return cleaned_data
 
 
-class CharacterAddForm(forms.Form):
-    """Форма добавления персонажа — ввод имени строго латиницей."""
+class CharacterSearchForm(forms.Form):
+    """Форма добавления персонажа — имя и регион (сервер gameinfo).
+
+    Имя вводится строго латиницей; регион выбирается из трёх хостов
+    gameinfo (EU / Americas / Asia).
+    """
 
     name = forms.CharField(
         label='Имя персонажа',
@@ -267,6 +273,11 @@ class CharacterAddForm(forms.Form):
             'required': 'Введите имя персонажа.',
         },
     )
+    region = forms.ChoiceField(
+        label='Сервер (регион)',
+        choices=Region.choices,
+        widget=forms.Select(attrs={'class': 'form-control'}),
+    )
 
     def clean_name(self):
         name = self.cleaned_data.get('name', '').strip()
@@ -275,31 +286,3 @@ class CharacterAddForm(forms.Form):
         if not re.fullmatch(r'[A-Za-z0-9_\-]+', name):
             raise ValidationError('Имя персонажа должно содержать только латинские буквы, цифры и символы _ -.')
         return name
-
-
-class CharacterConfirmForm(forms.Form):
-    """Форма подтверждения владения персонажем — ввод кода из файла."""
-
-    code = forms.CharField(
-        label='Код подтверждения',
-        min_length=6,
-        max_length=6,
-        widget=forms.TextInput(attrs={
-            'class': 'form-control',
-            'placeholder': '000000',
-            'inputmode': 'numeric',
-            'pattern': '[0-9]{6}',
-            'maxlength': '6',
-            'autocomplete': 'one-time-code',
-        }),
-        error_messages={
-            'min_length': 'Код должен состоять ровно из 6 цифр.',
-            'max_length': 'Код должен состоять ровно из 6 цифр.',
-        },
-    )
-
-    def clean_code(self):
-        code = self.cleaned_data.get('code')
-        if code and not code.isdigit():
-            raise ValidationError('Код должен состоять только из цифр.')
-        return code

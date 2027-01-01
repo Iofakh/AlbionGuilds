@@ -15,7 +15,7 @@ urlpatterns = [
     path('verify/', views.verify_email_view, name='verify_email'),
     path('resend-verification/', views.resend_verification_view, name='resend_verification'),
     path('characters/add/', views.add_character_view, name='add_character'),
-    path('characters/confirm/', views.confirm_character_view, name='confirm_character'),
+    path('characters/add/pick/', views.add_character_pick_view, name='add_character_pick'),
     path('characters/<str:name>/', views.character_detail_view, name='character_detail'),
     path('characters/<str:name>/delete/', views.delete_character_view, name='delete_character'),
 ]

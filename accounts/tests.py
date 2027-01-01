@@ -1,12 +1,12 @@
 """Тесты аккаунт-флоу: регистрация, верификация, вход, пароли, персонажи,
 защита от подбора кодов.
 
-Покрывает чек-лист фазы 0 (пункт 0.8) плана ao/PLAN.md.
+Покрывает чек-лист фазы 0 (пункт 0.8) плана ao/PLAN.md и батч Character
+(добавление персонажа через поиск gameinfo, unbe-linked создание).
 """
 
-import tempfile
 from datetime import timedelta
-from pathlib import Path
+from decimal import Decimal
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -241,37 +241,124 @@ class PasswordResetTests(TestCase):
 
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
 class CharacterTests(TestCase):
-    """Персонажи: добавление, подтверждение, детальная, удаление.
+    """Персонажи: добавление через поиск gameinfo, карточка, удаление/отмена.
 
-    Коды подтверждения владения пишутся в файлы (эмуляция игрового канала);
-    в тестах каталог.characters подменяется временным, чтобы не мусорить в репозитории.
+    Добавление: имя+регион → поиск (мок GameinfoClient) → выбор кандидата →
+    unbe-linked строка (`user=NULL`, `requested_by`=заявитель). Привязка
+    (`user`) — только через верификацию в игровой почте (отдельный инкремент).
     """
 
     def setUp(self):
+        from django.core.cache import cache
+        cache.clear()  # изоляция счётчиков rate-limit между тестами
         self.user = User.objects.create_user(email='char@example.com', password=PASSWORD)
         self.user.email_verified = True
         self.user.save()
         self.client.login(email=self.user.email, password=PASSWORD)
 
-        self.tmpdir = tempfile.TemporaryDirectory()
-        patcher = mock.patch('accounts.utils.CHARACTERS_DIR', Path(self.tmpdir.name))
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.addCleanup(self.tmpdir.cleanup)
+    def _other_user(self, email):
+        other = User.objects.create_user(email=email, password=PASSWORD)
+        other.email_verified = True
+        other.save()
+        return other
 
-    def test_add_character_creates_unconfirmed(self):
-        response = self.client.post(reverse('accounts:add_character'), {'name': 'Hero'})
-        self.assertRedirects(response, reverse('accounts:confirm_character'))
-        character = Character.objects.get(user=self.user, name='Hero')
-        self.assertFalse(character.confirmed)
-        self.assertTrue(character.verification_code)
-        self.assertEqual(self.client.session['confirm_character_id'], character.id)
+    # --- Поиск и добавление через поиск ---------------------------------
 
-    def test_add_duplicate_name_rejected(self):
-        self.client.post(reverse('accounts:add_character'), {'name': 'Hero'})
-        response = self.client.post(reverse('accounts:add_character'), {'name': 'Hero'})
-        self.assertContains(response, 'уже есть персонаж')
-        self.assertEqual(Character.objects.filter(user=self.user, name='Hero').count(), 1)
+    @mock.patch('accounts.views.GameinfoClient')
+    def test_search_shows_candidates(self, mock_client_cls):
+        mock_client_cls.return_value.search.return_value = {
+            'players': [
+                {'Id': 'abc123', 'Name': 'Hero', 'GuildName': 'TestGuild',
+                 'AllianceName': '', 'KillFame': 100, 'DeathFame': 50},
+                {'Id': 'def456', 'Name': 'Hero', 'GuildName': '',
+                 'AllianceName': '', 'KillFame': 0, 'DeathFame': 0},
+            ],
+            'guilds': [],
+        }
+        response = self.client.post(
+            reverse('accounts:add_character'), {'name': 'Hero', 'region': 'EU'},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'accounts/character_search_results.html')
+        self.assertContains(response, 'abc123')
+        self.assertContains(response, 'TestGuild')
+        mock_client_cls.return_value.search.assert_called_once_with('Hero', 'EU')
+
+    @mock.patch('accounts.views.GameinfoClient')
+    def test_search_invalid_name_rejected(self, mock_client_cls):
+        response = self.client.post(
+            reverse('accounts:add_character'), {'name': 'Герой', 'region': 'EU'},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'accounts/character_search.html')
+        self.assertIn('name', response.context['form'].errors)
+        mock_client_cls.assert_not_called()  # до API дело не доходит
+
+    @mock.patch('accounts.views.GameinfoClient')
+    def test_search_no_results(self, mock_client_cls):
+        mock_client_cls.return_value.search.return_value = {'players': [], 'guilds': []}
+        response = self.client.post(
+            reverse('accounts:add_character'), {'name': 'Nobody', 'region': 'EU'},
+        )
+        self.assertContains(response, 'Персонажи с таким именем не найдены')
+
+    @mock.patch('accounts.views.GameinfoClient')
+    def test_search_api_error_handled(self, mock_client_cls):
+        from albionapi.client import AlbionAPIError
+        mock_client_cls.return_value.search.side_effect = AlbionAPIError('timeout')
+        response = self.client.post(
+            reverse('accounts:add_character'), {'name': 'Hero', 'region': 'EU'},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Ошибка поиска')
+
+    # --- Выбор кандидата (создание unbe-linked) --------------------------
+
+    def test_pick_creates_unbound_character(self):
+        response = self.client.post(reverse('accounts:add_character_pick'), {
+            'gi_player_id': 'abc123', 'name': 'Hero',
+        })
+        self.assertRedirects(response, reverse('home'))
+        character = Character.objects.get(gi_player_id='abc123')
+        self.assertEqual(character.name, 'Hero')
+        self.assertIsNone(character.user)  # привязка — только после верификации
+        self.assertEqual(character.requested_by, self.user)
+        self.assertIsNone(character.guild)
+        self.assertEqual(character.gi_kill_fame, 0)
+        self.assertIsNone(character.lifetime_statistics)
+
+    def test_pick_duplicate_gi_player_id(self):
+        Character.objects.create(
+            gi_player_id='abc123', name='Hero', requested_by=self.user,
+        )
+        response = self.client.post(reverse('accounts:add_character_pick'), {
+            'gi_player_id': 'abc123', 'name': 'Hero',
+        })
+        self.assertRedirects(response, reverse('home'))
+        self.assertEqual(Character.objects.filter(gi_player_id='abc123').count(), 1)
+        # Строка не тронута: заявитель остался прежним
+        character = Character.objects.get(gi_player_id='abc123')
+        self.assertEqual(character.requested_by, self.user)
+
+    def test_pick_race_integrity_error(self):
+        # Гонка: параллельный запрос уже вставил того же персонажа
+        with mock.patch.object(Character.objects, 'create', side_effect=IntegrityError):
+            response = self.client.post(reverse('accounts:add_character_pick'), {
+                'gi_player_id': 'race123', 'name': 'Hero',
+            })
+        self.assertRedirects(response, reverse('home'))
+        self.assertEqual(Character.objects.filter(gi_player_id='race123').count(), 0)
+
+    def test_pick_missing_data(self):
+        response = self.client.post(reverse('accounts:add_character_pick'), {'name': 'Hero'})
+        self.assertRedirects(response, reverse('accounts:add_character'))
+        self.assertEqual(Character.objects.count(), 0)
+
+    def test_pick_get_redirects_to_search(self):
+        response = self.client.get(reverse('accounts:add_character_pick'))
+        self.assertRedirects(response, reverse('accounts:add_character'))
+
+    # --- Модель ----------------------------------------------------------
 
     def test_unique_constraint_per_user(self):
         Character.objects.create(user=self.user, name='Dup')
@@ -279,44 +366,138 @@ class CharacterTests(TestCase):
             with transaction.atomic():
                 Character.objects.create(user=self.user, name='Dup')
 
-    def test_confirm_character(self):
-        self.client.post(reverse('accounts:add_character'), {'name': 'Hero'})
-        character = Character.objects.get(user=self.user, name='Hero')
-        response = self.client.post(
-            reverse('accounts:confirm_character'), {'code': character.verification_code},
-        )
-        self.assertRedirects(response, reverse('home'))
-        character.refresh_from_db()
-        self.assertTrue(character.confirmed)
-        self.assertNotIn('confirm_character_id', self.client.session)
+    # --- Карточка персонажа ------------------------------------------------
 
     def test_detail_does_not_wipe_stats(self):
         """Регрессия баги 0.3: открытие страницы не должно затырать данные дефолтами."""
+        from guilds.models import Alliance, Guild
+        alliance = Alliance.objects.create(gi_id='al1', gi_name='TestAlliance')
+        guild = Guild.objects.create(gi_id='g1', gi_name='TestGuild', alliance=alliance)
         character = Character.objects.create(
-            user=self.user, name='Hero', confirmed=True,
-            fame_pvp=12345, guild='TestGuild', alliance='TestAlliance',
+            user=self.user, name='Hero', gi_player_id='abc123', guild=guild,
+            gi_kill_fame=12345, gi_death_fame=678, gi_fame_ratio=Decimal('18.21'),
+            lifetime_statistics={'PvE': {'Total': 999}, 'Timestamp': '2026-12-20T00:00:00Z'},
         )
         response = self.client.get(reverse('accounts:character_detail', args=['Hero']))
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'TestGuild')
+        self.assertContains(response, 'TestAlliance')
         character.refresh_from_db()
-        self.assertEqual(character.fame_pvp, 12345)
-        self.assertEqual(character.guild, 'TestGuild')
-        self.assertEqual(character.alliance, 'TestAlliance')
+        self.assertEqual(character.gi_kill_fame, 12345)
+        self.assertEqual(character.gi_death_fame, 678)
+        self.assertEqual(character.gi_fame_ratio, Decimal('18.21'))
+        self.assertEqual(character.lifetime_statistics['PvE']['Total'], 999)
+
+    def test_detail_only_owner_and_requester(self):
+        """Чужие персонажи не видны: ни владельцу чужого, ни заявителю чужой заявки."""
+        other = self._other_user('other@example.com')
+        Character.objects.create(user=other, name='Secret')
+        Character.objects.create(requested_by=other, name='Pending')
+        response = self.client.get(reverse('accounts:character_detail', args=['Secret']))
+        self.assertRedirects(response, reverse('home'))
+        response = self.client.get(reverse('accounts:character_detail', args=['Pending']))
+        self.assertRedirects(response, reverse('home'))
+
+    def test_detail_prefers_bound_character(self):
+        """При одинаковых именах приоритет у привязанной записи."""
+        Character.objects.create(requested_by=self.user, name='Hero', gi_player_id='pending1')
+        bound = Character.objects.create(user=self.user, name='Hero', gi_player_id='bound1')
+        response = self.client.get(reverse('accounts:character_detail', args=['Hero']))
+        self.assertEqual(response.context['character'], bound)
+
+    # --- Удаление / отмена заявки ------------------------------------------
 
     def test_delete_character(self):
-        character = Character.objects.create(user=self.user, name='Hero', confirmed=True)
+        character = Character.objects.create(
+            user=self.user, name='Hero', gi_player_id='abc123',
+        )
         response = self.client.post(
             reverse('accounts:delete_character', args=['Hero']),
         )
         self.assertRedirects(response, reverse('home'))
         self.assertFalse(Character.objects.filter(id=character.id).exists())
 
-    def test_home_lists_only_confirmed(self):
-        Character.objects.create(user=self.user, name='Confirmed', confirmed=True)
-        Character.objects.create(user=self.user, name='Unconfirmed', confirmed=False)
+    def test_delete_unbound_cancels_request(self):
+        """Удаление unbe-linked персонажа = отмена заявки (вариант b)."""
+        character = Character.objects.create(
+            requested_by=self.user, name='Hero', gi_player_id='abc123',
+        )
+        response = self.client.post(
+            reverse('accounts:delete_character', args=['Hero']),
+        )
+        self.assertRedirects(response, reverse('home'))
+        self.assertFalse(Character.objects.filter(id=character.id).exists())
+
+    def test_delete_other_characters_forbidden(self):
+        other = self._other_user('other@example.com')
+        character = Character.objects.create(user=other, name='Secret')
+        response = self.client.post(
+            reverse('accounts:delete_character', args=['Secret']),
+        )
+        self.assertRedirects(response, reverse('home'))
+        self.assertTrue(Character.objects.filter(id=character.id).exists())
+
+    # --- Главная -----------------------------------------------------------
+
+    def test_home_lists_bound_and_pending(self):
+        Character.objects.create(user=self.user, name='Bound', gi_player_id='b1')
+        Character.objects.create(requested_by=self.user, name='Pending', gi_player_id='p1')
+        other = self._other_user('other@example.com')
+        Character.objects.create(user=other, name='Stranger', gi_player_id='s1')
         response = self.client.get(reverse('home'))
-        self.assertContains(response, 'Confirmed')
-        self.assertNotContains(response, 'Unconfirmed')
+        self.assertContains(response, 'Bound')
+        self.assertContains(response, 'Pending')
+        self.assertContains(response, 'Ожидают верификации')
+        self.assertNotContains(response, 'Stranger')
+
+
+class CharacterModelTests(TestCase):
+    """Модель Character: уникальность gi_player_id, SET_NULL-семантика."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(email='model@example.com', password=PASSWORD)
+        self.user.email_verified = True
+        self.user.save()
+
+    def test_gi_player_id_unique(self):
+        Character.objects.create(gi_player_id='dup1', name='Hero')
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Character.objects.create(gi_player_id='dup1', name='Hero2')
+
+    def test_multiple_null_gi_player_ids_allowed(self):
+        """NULL в уникальном индексе PostgreSQL не конфликтует."""
+        Character.objects.create(name='Ghost1')
+        Character.objects.create(name='Ghost2')
+        self.assertEqual(Character.objects.filter(gi_player_id=None).count(), 2)
+
+    def test_user_deletion_unbinds_character(self):
+        """Удаление аккаунта = принудительный разбинд (SET_NULL), строка живёт."""
+        character = Character.objects.create(
+            user=self.user, name='Hero', gi_player_id='abc123',
+        )
+        self.user.delete()
+        character.refresh_from_db()
+        self.assertIsNone(character.user)
+        self.assertTrue(Character.objects.filter(id=character.id).exists())
+
+    def test_requester_deletion_keeps_character(self):
+        character = Character.objects.create(
+            requested_by=self.user, name='Hero', gi_player_id='abc123',
+        )
+        self.user.delete()
+        character.refresh_from_db()
+        self.assertIsNone(character.requested_by)
+        self.assertTrue(Character.objects.filter(id=character.id).exists())
+
+    def test_guild_deletion_unbinds_character(self):
+        from guilds.models import Guild
+        guild = Guild.objects.create(gi_id='g1', gi_name='TestGuild')
+        character = Character.objects.create(user=self.user, name='Hero', guild=guild)
+        guild.delete()
+        character.refresh_from_db()
+        self.assertIsNone(character.guild)
+        self.assertTrue(Character.objects.filter(id=character.id).exists())
 
 
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')

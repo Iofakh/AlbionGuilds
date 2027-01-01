@@ -1,0 +1,57 @@
+{% extends 'accounts/base.html' %}
+
+{% block title %}Выбор персонажа — Albion Guilds{% endblock %}
+
+{% block content %}
+    <style>
+        .candidate-card {
+            height: auto;
+            padding: 16px 20px;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 4px;
+        }
+        .candidate-card .candidate-meta {
+            color: #adb5bd;
+            font-size: 0.9rem;
+        }
+        .candidate-card .candidate-fame {
+            color: #ced4da;
+            font-size: 0.85rem;
+        }
+    </style>
+
+    <h1>Выберите персонажа</h1>
+    <p class="subtitle">
+        Поиск вернул совпадений: {{ candidates|length }}. В игре возможны однофамильцы,
+        поэтому выберите своего персонажа. Выбор — не подтверждение владения:
+        привязка к аккаунту произойдёт после верификации владения в игровой почте.
+    </p>
+
+    <div class="characters-list">
+        {% for candidate in candidates %}
+            <form method="post" action="{% url 'accounts:add_character_pick' %}">
+                {% csrf_token %}
+                <input type="hidden" name="gi_player_id" value="{{ candidate.Id }}">
+                <input type="hidden" name="name" value="{{ candidate.Name }}">
+                <button type="submit" class="character-card candidate-card" style="width:100%;">
+                    <span class="character-name">{{ candidate.Name }}</span>
+                    {% if candidate.GuildName %}
+                        <span class="candidate-meta">
+                            Гильдия: {{ candidate.GuildName }}{% if candidate.AllianceName %} ({{ candidate.AllianceName }}){% endif %}
+                        </span>
+                    {% else %}
+                        <span class="candidate-meta">Без гильдии</span>
+                    {% endif %}
+                    <span class="candidate-fame">
+                        Kill Fame: {{ candidate.KillFame }} · Death Fame: {{ candidate.DeathFame }}
+                    </span>
+                </button>
+            </form>
+        {% endfor %}
+    </div>
+
+    <div class="links">
+        <a href="{% url 'accounts:add_character' %}">Искать заново</a>
+    </div>
+{% endblock %}

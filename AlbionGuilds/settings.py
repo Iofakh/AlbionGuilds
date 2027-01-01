@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     'django.contrib.humanize',
     # Local apps
     'accounts',
+    'guilds',
     # Third-party apps
     'rest_framework',
     'corsheaders',

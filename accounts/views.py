@@ -1,12 +1,15 @@
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
+from django.db import IntegrityError
+from django.db.models import Q
 from django.shortcuts import redirect, render
 from django.utils import timezone
 
+from albionapi.client import AlbionAPIError, GameinfoClient
+
 from .forms import (
-    CharacterAddForm,
-    CharacterConfirmForm,
+    CharacterSearchForm,
     LoginForm,
     PasswordChangeForm,
     PasswordResetConfirmForm,
@@ -19,10 +22,8 @@ from .models import Character, User
 from .utils import (
     VERIFICATION_CODE_TTL,
     clear_code_attempts,
-    fetch_character_stats,
     is_code_input_blocked,
     register_failed_code_attempt,
-    send_character_verification_code,
     send_password_reset_email,
     send_verification_email,
 )
@@ -257,104 +258,117 @@ def resend_verification_view(request):
 
 @login_required
 def add_character_view(request):
-    """Добавление персонажа: ввод имени латиницей и создание кода подтверждения."""
-    form = CharacterAddForm(request.POST or None)
+    """Добавление персонажа: поиск в gameinfo по имени и региону.
 
-    if request.method == 'POST' and form.is_valid():
-        name = form.cleaned_data['name']
+    Выбор кандидата — обязательный шаг: /search возвращает до 10
+    однофамильцев («гостей»), сервер не угадывает, какой персонаж
+    нужен пользователю. Выбор — не доказательство владения: привязка
+    (`user`) произойдёт только после верификации в игровой почте.
+    """
+    form = CharacterSearchForm(request.POST or None)
 
-        # Проверяем, нет ли уже такого персонажа у пользователя
-        if Character.objects.filter(user=request.user, name=name).exists():
-            form.add_error('name', 'У вас уже есть персонаж с таким именем.')
-        else:
-            character = Character.objects.create(
-                user=request.user,
-                name=name,
-            )
-            send_character_verification_code(character)
-            # Сохраняем id персонажа в сессии для страницы подтверждения
-            request.session['confirm_character_id'] = character.id
-            messages.success(
+    if request.method == 'POST':
+        if is_code_input_blocked(request, 'character_search'):
+            messages.error(
                 request,
-                f'Персонаж {name} создан. Подтвердите владение, введя код из файла.',
+                'Слишком много поисков. Повторите через 15 минут.',
             )
-            return redirect('accounts:confirm_character')
+        elif form.is_valid():
+            # Счётчик запросов к /search (анти-абьюз, вежливость к ~1 req/sec)
+            register_failed_code_attempt(request, 'character_search')
+            client = GameinfoClient()
+            try:
+                results = client.search(
+                    form.cleaned_data['name'], form.cleaned_data['region']
+                )
+            except AlbionAPIError as exc:
+                form.add_error(None, f'Ошибка поиска: {exc}')
+            else:
+                players = results.get('players', [])
+                if not players:
+                    form.add_error('name', 'Персонажи с таким именем не найдены.')
+                else:
+                    return render(
+                        request,
+                        'accounts/character_search_results.html',
+                        {'candidates': players},
+                    )
 
-    return render(request, 'accounts/character_add.html', {'form': form})
+    return render(request, 'accounts/character_search.html', {'form': form})
 
 
 @login_required
-def confirm_character_view(request):
-    """Подтверждение владения персонажем вводом шестизначного кода."""
-    character_id = request.session.get('confirm_character_id')
-    character = None
-    if character_id:
-        character = Character.objects.filter(
-            id=character_id,
-            user=request.user,
-            confirmed=False,
-        ).first()
+def add_character_pick_view(request):
+    """Добавление персонажа по выбранному кандидату из результатов поиска.
 
-    if character is None:
-        messages.error(request, 'Сначала добавьте персонажа.')
+    Создаёт unbe-linked строку (`user=NULL`, `requested_by`=заявитель);
+    ключ `gi_player_id` исключает дубли: персонаж, добавленный ранее
+    (синком или другим заявителем), уже есть в базе — строка не трогается.
+    """
+    if request.method != 'POST':
         return redirect('accounts:add_character')
 
-    form = CharacterConfirmForm(request.POST or None)
-    blocked = request.method == 'POST' and is_code_input_blocked(request, 'character_confirm')
+    gi_player_id = request.POST.get('gi_player_id', '').strip()
+    name = request.POST.get('name', '').strip()
+    if not gi_player_id or not name:
+        messages.error(request, 'Некорректные данные персонажа.')
+        return redirect('accounts:add_character')
 
-    if blocked:
-        messages.error(
-            request,
-            'Превышено число попыток ввода кода. Повторите через 15 минут.',
+    if Character.objects.filter(gi_player_id=gi_player_id).exists():
+        messages.info(request, 'Персонаж уже есть в базе данных.')
+        return redirect('home')
+
+    try:
+        Character.objects.create(
+            gi_player_id=gi_player_id,
+            name=name,
+            requested_by=request.user,
         )
-    elif request.method == 'POST' and form.is_valid():
-        code = form.cleaned_data['code']
+    except IntegrityError:
+        # Гонка: тот же персонаж добавили параллельным запросом
+        messages.info(request, 'Персонаж уже есть в базе данных.')
+        return redirect('home')
 
-        if not character.verification_code:
-            form.add_error(None, 'Для этого персонажа не отправлен код подтверждения.')
-        elif character.verification_code_created_at is None or \
-                timezone.now() > character.verification_code_created_at + VERIFICATION_CODE_TTL:
-            form.add_error(None, 'Срок действия кода истёк. Удалите и добавьте персонажа заново.')
-        elif character.verification_code != code:
-            form.add_error('code', 'Неверный код подтверждения.')
-        else:
-            character.confirmed = True
-            character.verification_code = ''
-            character.verification_code_created_at = None
-            character.save(update_fields=['confirmed', 'verification_code', 'verification_code_created_at'])
-            request.session.pop('confirm_character_id', None)
-            clear_code_attempts(request, 'character_confirm')
-            messages.success(request, f'Персонаж {character.name} успешно подключён!')
-            return redirect('home')
-
-        # Любая ветка без успешного завершения — считаем неудачной попыткой
-        register_failed_code_attempt(request, 'character_confirm')
-
-    return render(request, 'accounts/character_confirm.html', {'form': form, 'character': character})
+    messages.success(
+        request,
+        f'Персонаж {name} добавлен и ожидает верификации: привязка '
+        'к аккаунту произойдёт после подтверждения владения в игровой почте.',
+    )
+    return redirect('home')
 
 
 @login_required
 def character_detail_view(request, name):
     """Подробная страница персонажа.
 
-    При открытии совершается запрос к внешнему API для заполнения
-    статистики Fame и Social-данных.
+    Персонаж виден владельцу (`user=я`) и заявителю, ожидающему
+    верификации (`requested_by=я, user=NULL`). При нескольких записях
+    с одинаковым именем приоритет у привязанной.
     """
-    character = Character.objects.filter(user=request.user, name=name, confirmed=True).first()
+    character = Character.objects.filter(
+        Q(user=request.user) | Q(requested_by=request.user),
+        name=name,
+    ).order_by('user_id', 'date_joined').first()
     if character is None:
         messages.error(request, 'Персонаж не найден.')
         return redirect('home')
-
-    # Заполняем данные персонажа по внешнему API при открытии
-    fetch_character_stats(character)
 
     return render(request, 'accounts/character_detail.html', {'character': character})
 
 
 @login_required
 def delete_character_view(request, name):
-    """Удаление персонажа."""
-    character = Character.objects.filter(user=request.user, name=name).first()
+    """Удаление персонажа или отмена заявки.
+
+    Для привязанного персонажа — удаление строки (семантика «разбинд
+    vs удаление» — в инкременте почтовой верификации); для unbe-linked
+    — отмена заявки (строка удаляется; при следующем синке будет
+    восстановлена unbe-linked, если персонаж в ростере гильдии).
+    """
+    character = Character.objects.filter(
+        Q(user=request.user) | Q(requested_by=request.user),
+        name=name,
+    ).order_by('user_id', 'date_joined').first()
     if character is not None:
         character_name = character.name
         character.delete()
@@ -365,8 +379,17 @@ def delete_character_view(request, name):
 
 
 def home_view(request):
-    """Главная страница: список персонажей пользователя."""
+    """Главная страница: персонажи пользователя.
+
+    `characters` — привязанные (`user=я`); `pending_characters` —
+    заявленные и ожидающие верификации (`requested_by=я, user=NULL`).
+    """
     characters = []
+    pending_characters = []
     if request.user.is_authenticated:
-        characters = request.user.characters.filter(confirmed=True)
-    return render(request, 'home.html', {'characters': characters})
+        characters = request.user.characters.all()
+        pending_characters = request.user.requested_characters.filter(user=None)
+    return render(request, 'home.html', {
+        'characters': characters,
+        'pending_characters': pending_characters,
+    })

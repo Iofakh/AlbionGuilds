@@ -4,9 +4,34 @@
 {% block title %}{{ character.name }} — Albion Guilds{% endblock %}
 
 {% block content %}
+    <style>
+        .status-badge {
+            display: inline-block;
+            margin-left: 12px;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            vertical-align: middle;
+            background: rgba(81, 207, 102, 0.15);
+            border: 1px solid rgba(81, 207, 102, 0.4);
+            color: #8ce99a;
+        }
+        .status-badge.status-pending {
+            background: rgba(255, 212, 59, 0.12);
+            border-color: rgba(255, 212, 59, 0.4);
+            color: #ffe066;
+        }
+    </style>
+
     <div class="character-detail">
         <div class="detail-header">
-            <h1>{{ character.name }}</h1>
+            <h1 style="display:inline-block; margin:0;">{{ character.name }}</h1>
+            {% if character.user_id %}
+                <span class="status-badge">Привязан</span>
+            {% else %}
+                <span class="status-badge status-pending">Ожидает верификации</span>
+            {% endif %}
             <div class="dropdown">
                 <button class="dropdown-btn" type="button" aria-label="Меню персонажа">⋮</button>
                 <div class="dropdown-menu" id="character-menu">
@@ -14,7 +39,9 @@
                           action="{% url 'accounts:delete_character' character.name %}"
                           onsubmit="return confirm('Удалить персонажа {{ character.name }}?');">
                         {% csrf_token %}
-                        <button type="submit" class="dropdown-item dropdown-item-danger">Удалить персонажа</button>
+                        <button type="submit" class="dropdown-item dropdown-item-danger">
+                            {% if character.user_id %}Удалить персонажа{% else %}Отменить заявку{% endif %}
+                        </button>
                     </form>
                 </div>
             </div>
@@ -24,34 +51,71 @@
             <h2>Fame</h2>
             <div class="fame-grid">
                 <div class="fame-item">
-                    <span class="fame-label">PvE</span>
-                    <span class="fame-value">{{ character.fame_pve|intcomma }}</span>
+                    <span class="fame-label">Kill Fame</span>
+                    <span class="fame-value">{{ character.gi_kill_fame|intcomma }}</span>
                 </div>
                 <div class="fame-item">
-                    <span class="fame-label">PvP</span>
-                    <span class="fame-value">{{ character.fame_pvp|intcomma }}</span>
+                    <span class="fame-label">Death Fame</span>
+                    <span class="fame-value">{{ character.gi_death_fame|intcomma }}</span>
                 </div>
                 <div class="fame-item">
-                    <span class="fame-label">Gathering</span>
-                    <span class="fame-value">{{ character.fame_gathering|intcomma }}</span>
-                </div>
-                <div class="fame-item">
-                    <span class="fame-label">Crafting</span>
-                    <span class="fame-value">{{ character.fame_crafting|intcomma }}</span>
+                    <span class="fame-label">Fame Ratio</span>
+                    <span class="fame-value">{{ character.gi_fame_ratio|default_if_none:'—' }}</span>
                 </div>
             </div>
         </div>
+
+        {% if character.lifetime_statistics %}
+            <div class="detail-section">
+                <h2>Lifetime-статистика</h2>
+                <div class="fame-grid">
+                    <div class="fame-item">
+                        <span class="fame-label">PvE</span>
+                        <span class="fame-value">{{ character.lifetime_statistics.PvE.Total|intcomma }}</span>
+                    </div>
+                    <div class="fame-item">
+                        <span class="fame-label">Gathering</span>
+                        <span class="fame-value">{{ character.lifetime_statistics.Gathering.All.Total|intcomma }}</span>
+                    </div>
+                    <div class="fame-item">
+                        <span class="fame-label">Crafting</span>
+                        <span class="fame-value">{{ character.lifetime_statistics.Crafting.Total|intcomma }}</span>
+                    </div>
+                    <div class="fame-item">
+                        <span class="fame-label">Fishing</span>
+                        <span class="fame-value">{{ character.lifetime_statistics.FishingFame|intcomma }}</span>
+                    </div>
+                    <div class="fame-item">
+                        <span class="fame-label">Farming</span>
+                        <span class="fame-value">{{ character.lifetime_statistics.FarmingFame|intcomma }}</span>
+                    </div>
+                </div>
+                <p class="help-text">
+                    Снимок: {{ character.lifetime_statistics.Timestamp|slice:':10' }}
+                    (данные gameinfo обновляются не в реальном времени).
+                </p>
+            </div>
+        {% else %}
+            <div class="detail-section">
+                <h2>Lifetime-статистика</h2>
+                <p class="help-text">Статистика появится после синхронизации персонажа с gameinfo.</p>
+            </div>
+        {% endif %}
 
         <div class="detail-section">
             <h2>Social</h2>
             <div class="social-list">
                 <div class="social-item">
                     <span class="social-label">Guild</span>
-                    <span class="social-value">{{ character.guild }}</span>
+                    <span class="social-value">
+                        {% if character.guild %}{{ character.guild }}{% else %}Не синхронизирована{% endif %}
+                    </span>
                 </div>
                 <div class="social-item">
                     <span class="social-label">Alliance</span>
-                    <span class="social-value">{{ character.alliance }}</span>
+                    <span class="social-value">
+                        {% if character.guild.alliance %}{{ character.guild.alliance.gi_name }}{% else %}—{% endif %}
+                    </span>
                 </div>
             </div>
         </div>

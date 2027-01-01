@@ -4,7 +4,7 @@
 
 {% block content %}
     <h1>Добавление персонажа</h1>
-    <p class="subtitle">Введите имя персонажа строго латиницей</p>
+    <p class="subtitle">Введите имя персонажа и выберите сервер — найдём персонажа в gameinfo</p>
 
     <form method="post" novalidate>
         {% csrf_token %}
@@ -31,7 +31,7 @@
             </div>
         {% endfor %}
 
-        <button type="submit" class="btn">Добавить персонажа</button>
+        <button type="submit" class="btn">Найти персонажа</button>
 
         <div class="links">
             <a href="{% url 'home' %}">Вернуться на главную</a>

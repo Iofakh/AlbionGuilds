@@ -17,7 +17,19 @@
                 </div>
             {% else %}
                 <div class="characters-empty">
-                    <p>У вас пока нет персонажей.</p>
+                    <p>У вас пока нет привязанных персонажей.</p>
+                </div>
+            {% endif %}
+
+            {% if pending_characters %}
+                <h2>Ожидают верификации</h2>
+                <div class="characters-list">
+                    {% for character in pending_characters %}
+                        <a href="{% url 'accounts:character_detail' character.name %}" class="character-card">
+                            <span class="character-name">{{ character.name }}</span>
+                            <span style="color:#adb5bd; font-size:0.85rem;">ожидает верификации</span>
+                        </a>
+                    {% endfor %}
                 </div>
             {% endif %}
 
