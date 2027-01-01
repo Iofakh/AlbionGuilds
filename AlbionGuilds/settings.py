@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -177,6 +178,32 @@ CACHES = {
         'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
         'LOCATION': BASE_DIR / 'cache',
     }
+}
+
+# Логирование (п. 1.2): структурированные JSON-строки каждого запроса к
+# gameinfo (метод, регион, path, статус, задержка, попытка, полоса) — логгер
+# 'albionapi'. В тестах уровень WARNING, чтобы не засорять вывод.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'gameinfo': {
+            'format': '%(asctime)s %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'gameinfo',
+        },
+    },
+    'loggers': {
+        'albionapi': {
+            'handlers': ['console'],
+            'level': 'WARNING' if 'test' in sys.argv else 'INFO',
+            'propagate': False,
+        },
+    },
 }
 
 

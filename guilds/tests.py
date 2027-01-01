@@ -5,11 +5,13 @@ gameinfo (P1.3): очередь SyncTask, воркер, кап-интервал�
 gameinfo нет. Кэш ответов очищается в setUp (изоляция gi:* ключей).
 """
 
+import io
 from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
 from django.core.cache import cache
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
@@ -619,3 +621,69 @@ class SyncWorkerTests(TestCase):
         self.assertTrue(Alliance.objects.filter(
             gi_id='ZCQFYtwzTjSBJLjfUUIxbQ',
         ).exists())
+
+class GiHealthCommandTests(TestCase):
+    """Команда gi_health (п. 1.2): вердикт по маркерам gi:health:{region};
+    --ping — один живой запрос на регион (боевой клиент)."""
+
+    def setUp(self):
+        cache.clear()
+
+    def _marker(self, **overrides):
+        marker = {
+            'total': 10, 'ok': 10, 'errors': 0,
+            'last_success': '2027-01-01T20:00:00+00:00',
+            'last_error': '', 'last_error_at': '',
+            'consecutive_errors': 0,
+        }
+        marker.update(overrides)
+        return marker
+
+    def _run(self, *args):
+        out = io.StringIO()
+        call_command('gi_health', *args, stdout=out)
+        return out.getvalue()
+
+    def test_no_markers_means_no_data(self):
+        text = self._run()
+        self.assertEqual(text.count('НЕТ ДАННЫХ'), 3)  # EU, AMERICAS, ASIA
+
+    def test_ok_verdict(self):
+        cache.set('gi:health:EU', self._marker())
+        self.assertIn('EU: OK', self._run())
+
+    def test_degraded_verdict(self):
+        cache.set('gi:health:EU', self._marker(
+            consecutive_errors=1, errors=1, ok=9,
+            last_error='HTTP 503', last_error_at='2027-01-01T20:01:00+00:00',
+        ))
+        text = self._run()
+        self.assertIn('EU: DEGRADED', text)
+        self.assertIn('HTTP 503', text)
+
+    def test_down_verdict_exits_with_error(self):
+        """DOWN (>=3 подряд ошибок) — код возврата 1 (для cron-мониторинга)."""
+        cache.set('gi:health:EU', self._marker(
+            consecutive_errors=3, errors=3, ok=7,
+        ))
+        with self.assertRaises(SystemExit):
+            self._run()
+
+    def test_ping_one_request_per_region(self):
+        with mock.patch(
+            'guilds.management.commands.gi_health.GameinfoClient'
+        ) as mock_cls:
+            self._run('--ping')
+        client = mock_cls.return_value
+        self.assertEqual(client.search.call_count, 3)
+        regions = [call.args[1] for call in client.search.call_args_list]
+        self.assertEqual(regions, ['EU', 'AMERICAS', 'ASIA'])
+
+    def test_ping_error_does_not_break_report(self):
+        with mock.patch(
+            'guilds.management.commands.gi_health.GameinfoClient'
+        ) as mock_cls:
+            mock_cls.return_value.search.side_effect = AlbionAPIError('недоступен')
+            text = self._run('--ping')
+        self.assertIn('ошибка', text)
+        self.assertIn('НЕТ ДАННЫХ', text)  # отчёт по маркерам печатается после ping

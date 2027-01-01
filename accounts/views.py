@@ -8,7 +8,8 @@ from django.db.models import Q
 from django.shortcuts import redirect, render
 from django.utils import timezone
 
-from albionapi.client import AlbionAPIError, GameinfoClient
+from albionapi import get_client
+from albionapi.client import AlbionAPIError
 from guilds.models import Region, SyncTask
 from guilds.sync import enqueue_sync, ensure_guild_from_search
 
@@ -282,7 +283,7 @@ def add_character_view(request):
         elif form.is_valid():
             # Счётчик запросов к /search (анти-абьюз, вежливость к ~1 req/sec)
             register_failed_code_attempt(request, 'character_search')
-            client = GameinfoClient()
+            client = get_client()
             try:
                 results = client.search(
                     form.cleaned_data['name'], form.cleaned_data['region']

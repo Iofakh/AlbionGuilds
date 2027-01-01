@@ -22,7 +22,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from accounts.models import Character
-from albionapi.client import GameinfoClient
+from albionapi import get_client
 
 from .models import Alliance, Guild, Region, SyncTask
 
@@ -223,7 +223,7 @@ def sync_guild_entity(gi_id, region, client=None):
     задачу синка альянса (полная цепь). На недоступность API поднимает
     `AlbionAPIError`.
     """
-    client = client or GameinfoClient()
+    client = client or get_client(lane='sync')
     guild = Guild.objects.filter(gi_id=gi_id).first()
     if guild is not None and not _is_due(guild.last_synced_at, GUILD_CAP):
         return False  # кап: синхронизировали недавно
@@ -281,7 +281,7 @@ def sync_alliance_entity(gi_id, region, client=None):
     подтянет собственная задача гильдии; так закрывается звено «альянс →
     гильдии альянса → ростеры → персонажи».
     """
-    client = client or GameinfoClient()
+    client = client or get_client(lane='sync')
     alliance = Alliance.objects.filter(gi_id=gi_id).first()
     if alliance is not None and not _is_due(alliance.last_synced_at, ALLIANCE_CAP):
         return False
@@ -325,7 +325,7 @@ def run_worker(client=None, max_runtime=None):
     повторяются на следующем запуске (в текущем запуске каждая задача
     выполняется не более одного раза).
     """
-    client = client or GameinfoClient()
+    client = client or get_client(lane='sync')
     lock_ttl = int((max_runtime if max_runtime is not None else 600) + WORKER_LOCK_TTL_MARGIN)
     if not cache.add(WORKER_LOCK_KEY, True, lock_ttl):
         logger.info('Воркер синка уже запущен — пропуск.')

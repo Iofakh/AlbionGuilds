@@ -243,7 +243,7 @@ class PasswordResetTests(TestCase):
 class CharacterTests(TestCase):
     """Персонажи: добавление через поиск gameinfo, карточка, удаление/отмена.
 
-    Добавление: имя+регион → поиск (мок GameinfoClient) → выбор кандидата →
+    Добавление: имя+регион → поиск (мок get_client) → выбор кандидата →
     unbe-linked строка (`user=NULL`, `requested_by`=заявитель). Привязка
     (`user`) — только через верификацию в игровой почте (отдельный инкремент).
     """
@@ -264,9 +264,9 @@ class CharacterTests(TestCase):
 
     # --- Поиск и добавление через поиск ---------------------------------
 
-    @mock.patch('accounts.views.GameinfoClient')
-    def test_search_shows_candidates(self, mock_client_cls):
-        mock_client_cls.return_value.search.return_value = {
+    @mock.patch('accounts.views.get_client')
+    def test_search_shows_candidates(self, mock_get_client):
+        mock_get_client.return_value.search.return_value = {
             'players': [
                 {'Id': 'abc123', 'Name': 'Hero', 'GuildName': 'TestGuild',
                  'AllianceName': '', 'KillFame': 100, 'DeathFame': 50},
@@ -282,30 +282,30 @@ class CharacterTests(TestCase):
         self.assertTemplateUsed(response, 'accounts/character_search_results.html')
         self.assertContains(response, 'abc123')
         self.assertContains(response, 'TestGuild')
-        mock_client_cls.return_value.search.assert_called_once_with('Hero', 'EU')
+        mock_get_client.return_value.search.assert_called_once_with('Hero', 'EU')
 
-    @mock.patch('accounts.views.GameinfoClient')
-    def test_search_invalid_name_rejected(self, mock_client_cls):
+    @mock.patch('accounts.views.get_client')
+    def test_search_invalid_name_rejected(self, mock_get_client):
         response = self.client.post(
             reverse('accounts:add_character'), {'name': 'Герой', 'region': 'EU'},
         )
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'accounts/character_search.html')
         self.assertIn('name', response.context['form'].errors)
-        mock_client_cls.assert_not_called()  # до API дело не доходит
+        mock_get_client.assert_not_called()  # до API дело не доходит
 
-    @mock.patch('accounts.views.GameinfoClient')
-    def test_search_no_results(self, mock_client_cls):
-        mock_client_cls.return_value.search.return_value = {'players': [], 'guilds': []}
+    @mock.patch('accounts.views.get_client')
+    def test_search_no_results(self, mock_get_client):
+        mock_get_client.return_value.search.return_value = {'players': [], 'guilds': []}
         response = self.client.post(
             reverse('accounts:add_character'), {'name': 'Nobody', 'region': 'EU'},
         )
         self.assertContains(response, 'Персонажи с таким именем не найдены')
 
-    @mock.patch('accounts.views.GameinfoClient')
-    def test_search_api_error_handled(self, mock_client_cls):
+    @mock.patch('accounts.views.get_client')
+    def test_search_api_error_handled(self, mock_get_client):
         from albionapi.client import AlbionAPIError
-        mock_client_cls.return_value.search.side_effect = AlbionAPIError('timeout')
+        mock_get_client.return_value.search.side_effect = AlbionAPIError('timeout')
         response = self.client.post(
             reverse('accounts:add_character'), {'name': 'Hero', 'region': 'EU'},
         )
@@ -409,10 +409,10 @@ class CharacterTests(TestCase):
         self.assertRedirects(response, reverse('home'))
         self.assertTrue(Character.objects.filter(gi_player_id='abc123').exists())
 
-    @mock.patch('accounts.views.GameinfoClient')
-    def test_search_results_render_guild_hidden_fields(self, mock_client_cls):
+    @mock.patch('accounts.views.get_client')
+    def test_search_results_render_guild_hidden_fields(self, mock_get_client):
         """Шаг выбора: гильдия/альянс/регион уходят в hidden-полях формы."""
-        mock_client_cls.return_value.search.return_value = {
+        mock_get_client.return_value.search.return_value = {
             'players': [
                 {'Id': 'abc123', 'Name': 'Hero', 'GuildId': 'g1',
                  'GuildName': 'TestGuild', 'AllianceId': 'a1',
