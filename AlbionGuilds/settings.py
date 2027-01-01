@@ -169,6 +169,16 @@ CORS_ALLOWED_ORIGINS = os.getenv(
     'http://localhost:3000,http://127.0.0.1:3000',
 ).split(',')
 
+# Кэш (решение 01.01.2027, цепной синк P1.3): filesystem-бэкенд — общий для
+# веб-процесса и cron (LocMem не общий). Используется троттлером gameinfo
+# (окно 1 запрос / 5 с на хост), кэшем ответов gameinfo и lock'ом воркера.
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
+        'LOCATION': BASE_DIR / 'cache',
+    }
+}
+
 
 # Email (настройки отправки)
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration

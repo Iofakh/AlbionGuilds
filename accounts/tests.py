@@ -358,6 +358,80 @@ class CharacterTests(TestCase):
         response = self.client.get(reverse('accounts:add_character_pick'))
         self.assertRedirects(response, reverse('accounts:add_character'))
 
+    # --- Короткая цепь синка на шаге выбора (P1.3) ------------------------
+
+    def test_pick_creates_guild_and_enqueues_sync(self):
+        """Выбор кандидата с гильдией: Guild/Alliance из данных поиска + очередь."""
+        from guilds.models import Alliance, Guild, SyncTask
+        response = self.client.post(reverse('accounts:add_character_pick'), {
+            'gi_player_id': 'abc123', 'name': 'Hero',
+            'guild_id': 'g1', 'guild_name': 'TestGuild',
+            'alliance_id': 'a1', 'alliance_name': 'Oops',
+            'region': 'EU',
+        })
+        self.assertRedirects(response, reverse('home'))
+        self.assertTrue(Character.objects.filter(gi_player_id='abc123').exists())
+        guild = Guild.objects.get(gi_id='g1')
+        self.assertEqual(guild.gi_name, 'TestGuild')
+        self.assertEqual(guild.alliance.gi_id, 'a1')
+        self.assertEqual(guild.alliance.gi_name, 'Oops')
+        self.assertIsNone(guild.last_synced_at)  # полная синк-ция — из воркера
+        task = SyncTask.objects.get(
+            entity_type=SyncTask.EntityType.GUILD, gi_id='g1',
+        )
+        self.assertEqual(task.status, SyncTask.Status.PENDING)
+
+    def test_pick_invalid_region_falls_back_to_eu(self):
+        from guilds.models import Guild, Region
+        self.client.post(reverse('accounts:add_character_pick'), {
+            'gi_player_id': 'abc123', 'name': 'Hero',
+            'guild_id': 'g1', 'guild_name': 'TestGuild', 'region': 'MARS',
+        })
+        self.assertEqual(Guild.objects.get(gi_id='g1').region, Region.EU)
+
+    def test_pick_without_guild_data_no_sync(self):
+        """Кандидат без гильдии: только персонаж, без очереди."""
+        from guilds.models import Guild, SyncTask
+        self.client.post(reverse('accounts:add_character_pick'), {
+            'gi_player_id': 'abc123', 'name': 'Hero',
+        })
+        self.assertEqual(Guild.objects.count(), 0)
+        self.assertEqual(SyncTask.objects.count(), 0)
+
+    @mock.patch('accounts.views.ensure_guild_from_search')
+    def test_pick_guild_sync_failure_non_fatal(self, mock_ensure):
+        """Сбой короткой цепи не блокирует добавление персонажа."""
+        mock_ensure.side_effect = RuntimeError('boom')
+        response = self.client.post(reverse('accounts:add_character_pick'), {
+            'gi_player_id': 'abc123', 'name': 'Hero',
+            'guild_id': 'g1', 'guild_name': 'TestGuild',
+        })
+        self.assertRedirects(response, reverse('home'))
+        self.assertTrue(Character.objects.filter(gi_player_id='abc123').exists())
+
+    @mock.patch('accounts.views.GameinfoClient')
+    def test_search_results_render_guild_hidden_fields(self, mock_client_cls):
+        """Шаг выбора: гильдия/альянс/регион уходят в hidden-полях формы."""
+        mock_client_cls.return_value.search.return_value = {
+            'players': [
+                {'Id': 'abc123', 'Name': 'Hero', 'GuildId': 'g1',
+                 'GuildName': 'TestGuild', 'AllianceId': 'a1',
+                 'AllianceName': 'Oops'},
+                {'Id': 'def456', 'Name': 'Hero', 'GuildId': None,
+                 'GuildName': None, 'AllianceId': None, 'AllianceName': None},
+            ],
+            'guilds': [],
+        }
+        response = self.client.post(
+            reverse('accounts:add_character'), {'name': 'Hero', 'region': 'EU'},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="guild_id" value="g1"')
+        self.assertContains(response, 'name="alliance_id" value="a1"')
+        self.assertContains(response, 'name="region" value="EU"')
+        # None рендерится пустой строкой (не 'None')
+        self.assertContains(response, 'name="guild_id" value=""')
+
     # --- Модель ----------------------------------------------------------
 
     def test_unique_constraint_per_user(self):

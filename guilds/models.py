@@ -15,6 +15,10 @@ class Alliance(models.Model):
     gi_id = models.CharField('Gameinfo Id', max_length=32, unique=True)
     gi_name = models.CharField('Название', max_length=128, blank=True, default='')
     gi_tag = models.CharField('Тег', max_length=16, blank=True, default='')
+    last_synced_at = models.DateTimeField(
+        'Последняя синхронизация', null=True, blank=True,
+        help_text='Кап-интервал синка карточки альянса — 1 час.',
+    )
 
     class Meta:
         verbose_name = 'Альянс'
@@ -116,3 +120,54 @@ class GuildRole(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class SyncTask(models.Model):
+    """Задача фоновой синхронизации сущности gameinfo (очередь, P1.3).
+
+    Таблица ссылок (тип + gi_id + регион), не копия данных. Дедупликация —
+    unique (entity_type, gi_id, region): повторная постановка PENDING-задачи
+    ничего не делает. Задачи с attempts >= 10 воркер пропускает (parked;
+    сброс в PENDING — админ).
+    """
+
+    class EntityType(models.TextChoices):
+        GUILD = 'GUILD', 'Гильдия'
+        ALLIANCE = 'ALLIANCE', 'Альянс'
+
+    class Status(models.TextChoices):
+        PENDING = 'PENDING', 'В очереди'
+        DONE = 'DONE', 'Выполнена'
+        ERROR = 'ERROR', 'Ошибка'
+
+    entity_type = models.CharField(
+        'Тип сущности', max_length=8, choices=EntityType.choices
+    )
+    gi_id = models.CharField('Gameinfo Id', max_length=32)
+    region = models.CharField(
+        'Регион', max_length=8, choices=Region.choices, default=Region.EU
+    )
+    status = models.CharField(
+        'Статус', max_length=8, choices=Status.choices, default=Status.PENDING
+    )
+    attempts = models.PositiveIntegerField('Попыток', default=0)
+    last_error = models.TextField('Последняя ошибка', blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Задача синхронизации'
+        verbose_name_plural = 'Задачи синхронизации'
+        ordering = ['created_at']
+        indexes = [
+            models.Index(fields=['status', 'created_at'], name='synctask_status_created_idx'),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['entity_type', 'gi_id', 'region'],
+                name='unique_sync_task_entity',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.entity_type} {self.gi_id} [{self.region}] ({self.status})'

@@ -1,3 +1,5 @@
+import logging
+
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
@@ -7,6 +9,8 @@ from django.shortcuts import redirect, render
 from django.utils import timezone
 
 from albionapi.client import AlbionAPIError, GameinfoClient
+from guilds.models import Region, SyncTask
+from guilds.sync import enqueue_sync, ensure_guild_from_search
 
 from .forms import (
     CharacterSearchForm,
@@ -27,6 +31,8 @@ from .utils import (
     send_password_reset_email,
     send_verification_email,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def register_view(request):
@@ -291,7 +297,12 @@ def add_character_view(request):
                     return render(
                         request,
                         'accounts/character_search_results.html',
-                        {'candidates': players},
+                        {
+                            'candidates': players,
+                            # Регион нужен в hidden-полях формы выбора
+                            # (цепной синк: гильдия создаётся в этом регионе).
+                            'region': form.cleaned_data['region'],
+                        },
                     )
 
     return render(request, 'accounts/character_search.html', {'form': form})
@@ -304,6 +315,12 @@ def add_character_pick_view(request):
     Создаёт unbe-linked строку (`user=NULL`, `requested_by`=заявитель);
     ключ `gi_player_id` исключает дубли: персонаж, добавленный ранее
     (синком или другим заявителем), уже есть в базе — строка не трогается.
+
+    Цепной синк (P1.3, короткая цепь): если результат поиска содержал
+    гильдию — Guild/Alliance создаются из данных поиска (ноль запросов к
+    gameinfo), а задача полной синхронизации ставится в очередь `SyncTask`;
+    карточка и ростер придут из воркера за один cron-цикл. Ошибки этой
+    части добавление персонажа не блокируют.
     """
     if request.method != 'POST':
         return redirect('accounts:add_character')
@@ -329,11 +346,33 @@ def add_character_pick_view(request):
         messages.info(request, 'Персонаж уже есть в базе данных.')
         return redirect('home')
 
-    messages.success(
-        request,
+    message = (
         f'Персонаж {name} добавлен и ожидает верификации: привязка '
-        'к аккаунту произойдёт после подтверждения владения в игровой почте.',
+        'к аккаунту произойдёт после подтверждения владения в игровой почте.'
     )
+
+    # Короткая цепь синка: гильдия из данных поиска + очередь (без запросов к gi).
+    guild_id = request.POST.get('guild_id', '').strip()
+    if guild_id:
+        try:
+            region = Region(request.POST.get('region', '').strip())
+        except ValueError:
+            region = Region.EU
+        try:
+            guild = ensure_guild_from_search(
+                gi_id=guild_id,
+                gi_name=request.POST.get('guild_name', '').strip(),
+                alliance_id=request.POST.get('alliance_id', '').strip(),
+                alliance_name=request.POST.get('alliance_name', '').strip(),
+                region=region,
+            )
+            if guild is not None:
+                enqueue_sync(SyncTask.EntityType.GUILD, guild.gi_id, guild.region)
+                message += ' Данные гильдии синхронизируются в фоне.'
+        except Exception:  # постановка в очередь не блокирует добавление
+            logger.exception('Не удалось создать гильдию %s / поставить её в очередь', guild_id)
+
+    messages.success(request, message)
     return redirect('home')
 
 

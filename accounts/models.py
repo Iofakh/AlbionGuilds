@@ -198,6 +198,10 @@ class Character(models.Model):
         blank=True,
         help_text='LifetimeStatistics из gameinfo (включает Timestamp снимка).',
     )
+    last_synced_at = models.DateTimeField(
+        'Последняя синхронизация', null=True, blank=True,
+        help_text='Кап-интервал обновления снимка — 10 минут.',
+    )
 
     class Meta:
         verbose_name = 'Персонаж'

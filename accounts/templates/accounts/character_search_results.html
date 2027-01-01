@@ -34,6 +34,13 @@
                 {% csrf_token %}
                 <input type="hidden" name="gi_player_id" value="{{ candidate.Id }}">
                 <input type="hidden" name="name" value="{{ candidate.Name }}">
+                {# Цепной синк (P1.3): гильдия/альянс создаются из данных поиска,
+                   синк ростера — в очереди. None рендерим пустой строкой. #}
+                <input type="hidden" name="guild_id" value="{{ candidate.GuildId|default_if_none:'' }}">
+                <input type="hidden" name="guild_name" value="{{ candidate.GuildName|default_if_none:'' }}">
+                <input type="hidden" name="alliance_id" value="{{ candidate.AllianceId|default_if_none:'' }}">
+                <input type="hidden" name="alliance_name" value="{{ candidate.AllianceName|default_if_none:'' }}">
+                <input type="hidden" name="region" value="{{ region }}">
                 <button type="submit" class="character-card candidate-card" style="width:100%;">
                     <span class="character-name">{{ candidate.Name }}</span>
                     {% if candidate.GuildName %}

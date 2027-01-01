@@ -16,6 +16,9 @@ staticfiles/
 db.sqlite3
 *.sqlite3
 
+# Кэш Django (filesystem-бэкенд: троттлер gameinfo, кэш ответов, lock воркера)
+cache/
+
 # IDE
 .idea/
 .vscode/

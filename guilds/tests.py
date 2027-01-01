@@ -1,14 +1,31 @@
-"""Тесты моделей гильдий и альянсов (фаза 1, порция P2).
+"""Тесты моделей гильдий и альянсов (фаза 1, порция P2) и цепного синка
+gameinfo (P1.3): очередь SyncTask, воркер, кап-интервалы, апсерт ростера.
 
-Проверяет: создание и дефолты, уникальность gi_id, уникальность пары
-(gi_name, region), связь альянс ↔ гильдии и поведение SET_NULL при
-удалении альянса.
+Сетевой клиент в тестах синка — мок (`mock.Mock`): реальных запросов к
+gameinfo нет. Кэш ответов очищается в setUp (изоляция gi:* ключей).
 """
 
+from datetime import timedelta
+from unittest import mock
+
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.utils import timezone
 
-from .models import Alliance, Guild, GuildRole, Region
+from accounts.models import Character
+from albionapi.client import AlbionAPIError
+
+from .models import Alliance, Guild, GuildRole, Region, SyncTask
+from .sync import (
+    PARKED_ATTEMPTS,
+    WORKER_LOCK_KEY,
+    enqueue_sync,
+    ensure_guild_from_search,
+    run_worker,
+    sync_alliance_entity,
+    sync_guild_entity,
+)
 
 
 class AllianceModelTests(TestCase):
@@ -165,3 +182,421 @@ class GuildLeaderTests(TestCase):
         other.leader = c
         other.save()
         self.assertEqual(c.led_guilds.count(), 2)
+
+
+# --- Цепной синк (P1.3) ---------------------------------------------------
+
+GUILD_CARD = {
+    'Name': 'Acolyte tripped me',
+    'FounderName': 'Iofakh',
+    'AllianceId': 'ZCQFYtwzTjSBJLjfUUIxbQ',
+    'AllianceName': 'Oops',
+    'AllianceTag': 'OOPS',
+}
+
+MEMBERS = [
+    {
+        'Id': 'JZLjMQe3RO-O1cHmCA6J7Q', 'Name': 'Iofakh',
+        'KillFame': 100, 'DeathFame': 50, 'FameRatio': 2.0,
+        'LifetimeStatistics': {'PvE': {'Total': 999}},
+    },
+    {
+        'Id': 'player2', 'Name': 'Second',
+        'KillFame': 0, 'DeathFame': 0, 'FameRatio': None,
+        'LifetimeStatistics': None,
+    },
+]
+
+ALLIANCE_CARD = {
+    'AllianceId': 'ZCQFYtwzTjSBJLjfUUIxbQ',
+    'AllianceName': 'Oops',
+    'AllianceTag': 'OOPS',
+    'Guilds': [{'Id': 'g-one', 'Name': 'One'}, {'Id': 'g-two', 'Name': 'Two'}],
+    'NumPlayers': 90,
+}
+
+
+def _mock_client(guild_card=None, members=None, alliance_card=None):
+    """Мок адаптера gameinfo с управляемыми ответами."""
+    client = mock.Mock()
+    client.guild.return_value = GUILD_CARD if guild_card is None else guild_card
+    client.members.return_value = MEMBERS if members is None else members
+    client.alliance.return_value = (
+        ALLIANCE_CARD if alliance_card is None else alliance_card
+    )
+    return client
+
+
+def _distinct_guild_client():
+    """Клиент с уникальными карточками гильдий (с альянсом — для цепного теста).
+
+    Имена гильдий уникальны в рамках региона (констрейнт модели) — мок
+    с одной и той же карточкой для нескольких гильдий дал бы конфликт
+    при апсерте. Ростер пуст: тесты цепочки проверяют очередь, не снимки.
+    """
+    client = mock.Mock()
+    client.guild.side_effect = lambda gi_id, region: {
+        'Name': f'Guild {gi_id}',
+        'FounderName': 'Founder',
+        'AllianceId': 'ZCQFYtwzTjSBJLjfUUIxbQ',
+    }
+    client.members.return_value = []
+    client.alliance.return_value = ALLIANCE_CARD
+    return client
+
+
+def _plain_guild_client():
+    """Клиент с уникальными карточками гильдий БЕЗ альянса.
+
+    Для тестов механики воркера (lock, счёт, ошибки, парковка): гильдия без
+    альянса не ставит задачу альянса в очередь — нет каскада, счётчики
+    детерминированы.
+    """
+    client = mock.Mock()
+    client.guild.side_effect = lambda gi_id, region: {
+        'Name': f'Guild {gi_id}',
+        'FounderName': 'Founder',
+    }
+    client.members.return_value = []
+    client.alliance.return_value = ALLIANCE_CARD
+    return client
+
+
+class SyncTaskQueueTests(TestCase):
+    """enqueue_sync: дедупликация и сброс в очередь."""
+
+    def test_enqueue_creates_pending(self):
+        task = enqueue_sync(SyncTask.EntityType.GUILD, 'g1')
+        self.assertEqual(task.status, SyncTask.Status.PENDING)
+        self.assertEqual(task.region, Region.EU)
+        self.assertEqual(SyncTask.objects.count(), 1)
+
+    def test_enqueue_deduplicates_pending(self):
+        first = enqueue_sync(SyncTask.EntityType.GUILD, 'g1')
+        second = enqueue_sync(SyncTask.EntityType.GUILD, 'g1')
+        self.assertEqual(first.pk, second.pk)
+        self.assertEqual(SyncTask.objects.count(), 1)
+
+    def test_enqueue_same_entity_different_types(self):
+        """Гильдия и альянс с одинаковым id — разные задачи."""
+        enqueue_sync(SyncTask.EntityType.GUILD, 'x1')
+        enqueue_sync(SyncTask.EntityType.ALLIANCE, 'x1')
+        self.assertEqual(SyncTask.objects.count(), 2)
+
+    def test_enqueue_resets_error_to_pending(self):
+        task = enqueue_sync(SyncTask.EntityType.GUILD, 'g1')
+        task.status = SyncTask.Status.ERROR
+        task.last_error = 'timeout'
+        task.save()
+        enqueue_sync(SyncTask.EntityType.GUILD, 'g1')
+        task.refresh_from_db()
+        self.assertEqual(task.status, SyncTask.Status.PENDING)
+        self.assertEqual(task.last_error, '')
+
+
+class EnsureGuildFromSearchTests(TestCase):
+    """Короткая цепь: Guild/Alliance из данных поиска, ноль запросов к gi."""
+
+    def test_creates_guild_and_alliance(self):
+        guild = ensure_guild_from_search(
+            'g1', gi_name='Acolyte tripped me',
+            alliance_id='a1', alliance_name='Oops', alliance_tag='OOPS',
+        )
+        self.assertEqual(guild.gi_id, 'g1')
+        self.assertEqual(guild.gi_name, 'Acolyte tripped me')
+        self.assertEqual(guild.alliance.gi_id, 'a1')
+        self.assertEqual(guild.alliance.gi_tag, 'OOPS')
+        self.assertIsNone(guild.last_synced_at)  # полная синк-ция — из воркера
+        self.assertTrue(guild.roles.filter(name='Глава').exists())
+
+    def test_without_alliance(self):
+        guild = ensure_guild_from_search('g1', gi_name='Solo')
+        self.assertIsNone(guild.alliance)
+
+    def test_empty_gi_id_returns_none(self):
+        self.assertIsNone(ensure_guild_from_search(''))
+        self.assertEqual(Guild.objects.count(), 0)
+
+    def test_idempotent_and_updates_name(self):
+        ensure_guild_from_search('g1', gi_name='Old')
+        guild = ensure_guild_from_search('g1', gi_name='New')
+        self.assertEqual(Guild.objects.count(), 1)
+        self.assertEqual(guild.gi_name, 'New')
+
+    def test_existing_guild_alliance_relinked(self):
+        ensure_guild_from_search('g1', gi_name='Solo')
+        guild = ensure_guild_from_search('g1', gi_name='Solo', alliance_id='a1')
+        self.assertEqual(guild.alliance.gi_id, 'a1')
+
+
+class SyncGuildEntityTests(TestCase):
+    """Синк гильдии: карточка → Guild, ростер → персонажи, очередь альянса."""
+
+    def setUp(self):
+        cache.clear()  # изоляция gi:* ключей кэша ответов
+
+    def test_sync_creates_guild_roster_and_alliance_task(self):
+        synced = sync_guild_entity('g-new', 'EU', client=_mock_client())
+        self.assertTrue(synced)
+        guild = Guild.objects.get(gi_id='g-new')
+        self.assertEqual(guild.gi_name, 'Acolyte tripped me')
+        self.assertEqual(guild.gi_founder_name, 'Iofakh')
+        self.assertEqual(guild.alliance.gi_id, 'ZCQFYtwzTjSBJLjfUUIxbQ')
+        self.assertEqual(guild.alliance.gi_tag, 'OOPS')
+        self.assertIsNotNone(guild.last_synced_at)
+        self.assertTrue(guild.roles.filter(name='Глава').exists())
+        # Ростер: два персонажа со снимками
+        self.assertEqual(Character.objects.count(), 2)
+        hero = Character.objects.get(gi_player_id='JZLjMQe3RO-O1cHmCA6J7Q')
+        self.assertEqual(hero.name, 'Iofakh')
+        self.assertEqual(hero.guild, guild)
+        self.assertEqual(hero.gi_kill_fame, 100)
+        self.assertEqual(hero.gi_death_fame, 50)
+        self.assertEqual(hero.lifetime_statistics, {'PvE': {'Total': 999}})
+        self.assertIsNotNone(hero.last_synced_at)
+        # Альянс поставлен в очередь (цепь продолжается)
+        task = SyncTask.objects.get(
+            entity_type=SyncTask.EntityType.ALLIANCE,
+            gi_id='ZCQFYtwzTjSBJLjfUUIxbQ',
+        )
+        self.assertEqual(task.status, SyncTask.Status.PENDING)
+
+    def test_sync_skipped_by_cap(self):
+        """Гильдия синхронизирована недавно — пропуск без запросов к gi."""
+        guild = Guild.objects.create(
+            gi_id='g1', gi_name='Fresh', last_synced_at=timezone.now(),
+        )
+        client = _mock_client()
+        synced = sync_guild_entity('g1', 'EU', client=client)
+        self.assertFalse(synced)
+        client.guild.assert_not_called()
+        client.members.assert_not_called()
+        guild.refresh_from_db()
+        self.assertEqual(guild.gi_name, 'Fresh')  # не тронута
+
+    def test_sync_updates_existing_guild(self):
+        Guild.objects.create(gi_id='g1', gi_name='Old Name')
+        sync_guild_entity('g1', 'EU', client=_mock_client())
+        guild = Guild.objects.get(gi_id='g1')
+        self.assertEqual(guild.gi_name, 'Acolyte tripped me')
+        self.assertEqual(guild.gi_founder_name, 'Iofakh')
+
+    def test_sync_detaches_alliance_when_guild_left(self):
+        """Гильдия вышла из альянса (пустой AllianceId) — связь снимается."""
+        alliance = Alliance.objects.create(gi_id='a-old')
+        guild = Guild.objects.create(gi_id='g1', gi_name='G', alliance=alliance)
+        client = _mock_client(guild_card={'Name': 'G', 'AllianceId': ''})
+        sync_guild_entity('g1', 'EU', client=client)
+        guild.refresh_from_db()
+        self.assertIsNone(guild.alliance)
+        self.assertEqual(SyncTask.objects.count(), 0)  # альянс не ставится
+
+    def test_character_cap_skips_fresh_rows(self):
+        """Персонаж с свежим last_synced_at не обновляется (кап 10 минут)."""
+        guild = Guild.objects.create(gi_id='g1', gi_name='G')
+        fresh = Character.objects.create(
+            gi_player_id='JZLjMQe3RO-O1cHmCA6J7Q', name='OldName', guild=guild,
+            gi_kill_fame=1, last_synced_at=timezone.now(),
+        )
+        stale = Character.objects.create(
+            gi_player_id='player2', name='OldName2', guild=guild,
+            gi_kill_fame=2,
+            last_synced_at=timezone.now() - timedelta(minutes=11),
+        )
+        sync_guild_entity('g1', 'EU', client=_mock_client())
+        fresh.refresh_from_db()
+        stale.refresh_from_db()
+        self.assertEqual(fresh.gi_kill_fame, 1)  # кап: снимок не тронут
+        self.assertEqual(fresh.name, 'OldName')
+        self.assertEqual(stale.gi_kill_fame, 0)  # устарел — обновлён
+        self.assertEqual(stale.name, 'Second')
+
+    def test_sync_does_not_touch_roles_and_leader(self):
+        """Роли и Guild.leader — данные сайта, синк их не трогает."""
+        guild = Guild.objects.create(gi_id='g1', gi_name='G')
+        role = GuildRole.objects.create(guild=guild, name='Офицер')
+        boss = Character.objects.create(
+            gi_player_id='JZLjMQe3RO-O1cHmCA6J7Q', name='Iofakh',
+            guild=guild, role=role,
+        )
+        guild.leader = boss
+        guild.save()
+        Character.objects.create(
+            gi_player_id='player2', name='Second', guild=guild,
+        )
+        sync_guild_entity('g1', 'EU', client=_mock_client())
+        boss.refresh_from_db()
+        self.assertEqual(boss.role, role)
+        guild.refresh_from_db()
+        self.assertEqual(guild.leader, boss)
+
+    def test_roster_race_integrity_error_recovers(self):
+        """Гонка: параллельный процесс вставил персонажа — ретрай через чтение.
+
+        Имитация: строка уже есть в БД (устаревшая), но пакетное чтение
+        воркера «не успело» её увидеть; create падает с IntegrityError;
+        ветка обработки перечитывает строку и применяет снимок.
+        """
+        guild = Guild.objects.create(gi_id='g1', gi_name='G')
+        stale_time = timezone.now() - timedelta(minutes=11)
+        for pid, name in [('JZLjMQe3RO-O1cHmCA6J7Q', 'Iofakh'), ('player2', 'Second')]:
+            Character.objects.create(
+                gi_player_id=pid, name='Old' + name, guild=guild,
+                gi_kill_fame=1, last_synced_at=stale_time,
+            )
+
+        real_filter = Character.objects.filter
+
+        def race_filter(*args, **kwargs):
+            # Пакетное чтение (gi_player_id__in) «не видит» строки гонки;
+            # точечное перечитывание — видит.
+            if 'gi_player_id__in' in kwargs:
+                return real_filter(*args, **kwargs).none()
+            return real_filter(*args, **kwargs)
+
+        with mock.patch.object(Character.objects, 'filter', side_effect=race_filter), \
+                mock.patch.object(Character.objects, 'create', side_effect=IntegrityError):
+            sync_guild_entity('g1', 'EU', client=_mock_client())
+
+        hero = Character.objects.get(gi_player_id='JZLjMQe3RO-O1cHmCA6J7Q')
+        self.assertEqual(hero.gi_kill_fame, 100)  # снимок применён ретраем
+        self.assertEqual(hero.name, 'Iofakh')
+        self.assertGreater(hero.last_synced_at, stale_time)
+
+
+class SyncAllianceEntityTests(TestCase):
+    """Синк альянса: карточка → Alliance, задачи гильдий альянса."""
+
+    def setUp(self):
+        cache.clear()
+
+    def test_sync_updates_alliance_and_enqueues_guilds(self):
+        Alliance.objects.create(gi_id='a1', gi_name='Old')
+        synced = sync_alliance_entity('a1', 'EU', client=_mock_client())
+        self.assertTrue(synced)
+        alliance = Alliance.objects.get(gi_id='a1')
+        self.assertEqual(alliance.gi_name, 'Oops')
+        self.assertEqual(alliance.gi_tag, 'OOPS')
+        self.assertIsNotNone(alliance.last_synced_at)
+        guild_tasks = SyncTask.objects.filter(
+            entity_type=SyncTask.EntityType.GUILD,
+        ).order_by('gi_id')
+        self.assertEqual(
+            list(guild_tasks.values_list('gi_id', flat=True)), ['g-one', 'g-two'],
+        )
+        for task in guild_tasks:
+            self.assertEqual(task.status, SyncTask.Status.PENDING)
+
+    def test_sync_creates_missing_alliance(self):
+        sync_alliance_entity('a-new', 'EU', client=_mock_client())
+        self.assertTrue(Alliance.objects.filter(gi_id='a-new').exists())
+
+    def test_sync_skipped_by_cap(self):
+        recent = timezone.now() - timedelta(minutes=5)  # внутри капа 1 час
+        alliance = Alliance.objects.create(gi_id='a1', last_synced_at=recent)
+        client = _mock_client()
+        synced = sync_alliance_entity('a1', 'EU', client=client)
+        self.assertFalse(synced)
+        client.alliance.assert_not_called()
+        self.assertEqual(SyncTask.objects.count(), 0)
+        alliance.refresh_from_db()
+        self.assertEqual(alliance.last_synced_at, recent)  # не тронут
+
+
+class SyncWorkerTests(TestCase):
+    """Воркер очереди: lock, обработка, ошибки, парковка, кап."""
+
+    def setUp(self):
+        cache.clear()
+
+    def test_worker_processes_pending_tasks(self):
+        enqueue_sync(SyncTask.EntityType.GUILD, 'g1')
+        enqueue_sync(SyncTask.EntityType.GUILD, 'g2')
+        processed = run_worker(client=_plain_guild_client())
+        self.assertEqual(processed, 2)
+        self.assertEqual(
+            SyncTask.objects.filter(status=SyncTask.Status.DONE).count(), 2,
+        )
+        for task in SyncTask.objects.all():
+            self.assertEqual(task.attempts, 1)
+        # Замок освобождён
+        self.assertFalse(cache.get(WORKER_LOCK_KEY))
+
+    def test_worker_lock_blocks_second_run(self):
+        """Lock через кэш: cron не накладывается сам на себя."""
+        enqueue_sync(SyncTask.EntityType.GUILD, 'g1')
+        cache.set(WORKER_LOCK_KEY, True, 60)
+        processed = run_worker(client=_plain_guild_client())
+        self.assertEqual(processed, 0)
+        task = SyncTask.objects.get()
+        self.assertEqual(task.status, SyncTask.Status.PENDING)
+        cache.delete(WORKER_LOCK_KEY)
+        self.assertEqual(run_worker(client=_plain_guild_client()), 1)
+
+    def test_worker_error_recorded_and_retried_next_run(self):
+        """Ошибка задачи → ERROR + last_error; следующий запуск повторяет."""
+        enqueue_sync(SyncTask.EntityType.GUILD, 'g1')
+        failing = _plain_guild_client()
+        failing.guild.side_effect = AlbionAPIError('timeout')
+        run_worker(client=failing)
+        task = SyncTask.objects.get()
+        self.assertEqual(task.status, SyncTask.Status.ERROR)
+        self.assertIn('timeout', task.last_error)
+        self.assertEqual(task.attempts, 1)
+        # Второй запуск (клиент заработал) — повтор успешен
+        run_worker(client=_plain_guild_client())
+        task.refresh_from_db()
+        self.assertEqual(task.status, SyncTask.Status.DONE)
+        self.assertEqual(task.attempts, 2)
+        self.assertEqual(task.last_error, '')
+
+    def test_worker_error_not_retried_in_same_run(self):
+        """В одном запуске задача attempt'ится один раз (seen_ids)."""
+        enqueue_sync(SyncTask.EntityType.GUILD, 'g1')
+        failing = _plain_guild_client()
+        failing.guild.side_effect = AlbionAPIError('timeout')
+        run_worker(client=failing)
+        self.assertEqual(failing.guild.call_count, 1)
+
+    def test_worker_parks_repeated_failures(self):
+        """attempts >= PARKED_ATTEMPTS — задача паркуется (пропуск воркером)."""
+        task = enqueue_sync(SyncTask.EntityType.GUILD, 'g1')
+        task.attempts = PARKED_ATTEMPTS
+        task.save()
+        processed = run_worker(client=_plain_guild_client())
+        self.assertEqual(processed, 0)
+        task.refresh_from_db()
+        self.assertEqual(task.status, SyncTask.Status.PENDING)
+        self.assertEqual(task.attempts, PARKED_ATTEMPTS)
+
+    def test_worker_cap_skip_counts_as_done(self):
+        """Кап-пропуск гильдии — задача считается выполненной (DONE)."""
+        Guild.objects.create(gi_id='g1', gi_name='Fresh', last_synced_at=timezone.now())
+        enqueue_sync(SyncTask.EntityType.GUILD, 'g1')
+        client = _plain_guild_client()
+        processed = run_worker(client=client)
+        self.assertEqual(processed, 1)
+        task = SyncTask.objects.get()
+        self.assertEqual(task.status, SyncTask.Status.DONE)
+        client.guild.assert_not_called()
+
+    def test_worker_chain_alliance_then_guilds(self):
+        """Цепь: альянс → гильдии → альянс гильдий; сходимость за два цикла.
+
+        Первый cron-прогон обрабатывает альянс и его гильдии; гильдии
+        переставляют задачу своего альянса в очередь, но `seen_ids` не даёт
+        перерабатывать её в том же прогоне. Второй прогон добирает хвост —
+        кап-интервалы гасят повторные запросы, очередь опустевает.
+        """
+        enqueue_sync(SyncTask.EntityType.ALLIANCE, 'a1')
+        run_worker(client=_distinct_guild_client(), max_runtime=30)
+        run_worker(client=_distinct_guild_client(), max_runtime=30)  # 2-й cron
+        self.assertFalse(SyncTask.objects.filter(
+            status__in=[SyncTask.Status.PENDING, SyncTask.Status.ERROR],
+        ).exists())  # сходимость: живых задач не осталось
+        self.assertTrue(Guild.objects.filter(gi_id='g-one').exists())
+        self.assertTrue(Guild.objects.filter(gi_id='g-two').exists())
+        # Альянс из карточки гильдии (AllianceId) тоже синк-ся
+        self.assertTrue(Alliance.objects.filter(
+            gi_id='ZCQFYtwzTjSBJLjfUUIxbQ',
+        ).exists())
