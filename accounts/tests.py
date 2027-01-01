@@ -449,7 +449,8 @@ class CharacterTests(TestCase):
         guild = Guild.objects.create(gi_id='g1', gi_name='TestGuild', alliance=alliance)
         character = Character.objects.create(
             user=self.user, name='Hero', gi_player_id='abc123', guild=guild,
-            gi_kill_fame=12345, gi_death_fame=678, gi_fame_ratio=Decimal('18.21'),
+            gi_kill_fame=12345, gi_death_fame=678,
+            last_synced_at=timezone.now(),
             lifetime_statistics={'PvE': {'Total': 999}, 'Timestamp': '2026-12-20T00:00:00Z'},
         )
         response = self.client.get(reverse('accounts:character_detail', args=['Hero']))
@@ -459,8 +460,27 @@ class CharacterTests(TestCase):
         character.refresh_from_db()
         self.assertEqual(character.gi_kill_fame, 12345)
         self.assertEqual(character.gi_death_fame, 678)
-        self.assertEqual(character.gi_fame_ratio, Decimal('18.21'))
+        self.assertEqual(character.fame_ratio, Decimal('18.21'))
         self.assertEqual(character.lifetime_statistics['PvE']['Total'], 999)
+
+    def test_fame_ratio_computed_on_the_fly(self):
+        """Ratio считается на лету: kill/death; нулевые смерти → знаменатель 1;
+        до первой синхронизации — None («—»). Регрессия бага 01.01.2027
+        (FameRatio=1.5M ронял Decimal(4,2))."""
+        extreme = Character.objects.create(
+            user=self.user, name='Extreme', gi_player_id='p1',
+            gi_kill_fame=149606, gi_death_fame=0,
+            last_synced_at=timezone.now(),
+        )
+        self.assertEqual(extreme.fame_ratio, Decimal('149606.00'))
+        normal = Character.objects.create(
+            user=self.user, name='Normal', gi_player_id='p2',
+            gi_kill_fame=12345, gi_death_fame=678,
+            last_synced_at=timezone.now(),
+        )
+        self.assertEqual(normal.fame_ratio, Decimal('18.21'))
+        unsynced = Character.objects.create(user=self.user, name='Fresh')
+        self.assertIsNone(unsynced.fame_ratio)
 
     def test_detail_only_owner_and_requester(self):
         """Чужие персонажи не видны: ни владельцу чужого, ни заявителю чужой заявки."""

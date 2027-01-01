@@ -6,6 +6,7 @@ gameinfo нет. Кэш ответов очищается в setUp (изоляц
 """
 
 from datetime import timedelta
+from decimal import Decimal
 from unittest import mock
 
 from django.core.cache import cache
@@ -360,6 +361,24 @@ class SyncGuildEntityTests(TestCase):
             gi_id='ZCQFYtwzTjSBJLjfUUIxbQ',
         )
         self.assertEqual(task.status, SyncTask.Status.PENDING)
+
+    def test_sync_extreme_fame_ratio_no_overflow(self):
+        """Регрессия бага 01.01.2027: FameRatio=1.5M (кейс carmaPvP) не должен
+        ронять синк. Ratio — производная и в БД не пишется; kill/death
+        хранятся как есть, соотношение считается в свойстве fame_ratio."""
+        members = [{
+            'Id': 'extreme1', 'Name': 'carmaPvP',
+            'KillFame': 149606, 'DeathFame': 0, 'FameRatio': 1496059.98,
+            'LifetimeStatistics': None,
+        }]
+        synced = sync_guild_entity(
+            'g-extreme', 'EU', client=_mock_client(members=members),
+        )
+        self.assertTrue(synced)
+        hero = Character.objects.get(gi_player_id='extreme1')
+        self.assertEqual(hero.gi_kill_fame, 149606)
+        self.assertEqual(hero.gi_death_fame, 0)
+        self.assertEqual(hero.fame_ratio, Decimal('149606.00'))
 
     def test_sync_skipped_by_cap(self):
         """Гильдия синхронизирована недавно — пропуск без запросов к gi."""

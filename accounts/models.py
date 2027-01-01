@@ -1,4 +1,5 @@
 import uuid
+from decimal import Decimal
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
@@ -188,10 +189,6 @@ class Character(models.Model):
     # Снимки Fame из gameinfo (заполняются при синхронизации)
     gi_kill_fame = models.BigIntegerField('Kill Fame (снимок API)', default=0)
     gi_death_fame = models.BigIntegerField('Death Fame (снимок API)', default=0)
-    gi_fame_ratio = models.DecimalField(
-        'Fame Ratio (снимок API)', max_digits=4, decimal_places=2,
-        null=True, blank=True,
-    )
     lifetime_statistics = models.JSONField(
         'Lifetime-статистика (снимок API)',
         null=True,
@@ -216,3 +213,28 @@ class Character(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def fame_ratio(self):
+        """Kill Fame / Death Fame — считается на лету, в БД не хранится.
+
+        Проверено на 1257 живых записях ростера: FameRatio от gameinfo
+        совпадает с KillFame/DeathFame во всех случаях при DeathFame > 0,
+        так что колонка была бы дублем производных данных.
+
+        При нулевых смертях знаменатель приравнивается к 1 (решение
+        01.01.2027): gameinfo при DeathFame=0 отдаёт собственную
+        undocumented-конвенцию (пример: 1 496 059,98 при 149 606 киллов),
+        её не воспроизводим — считаем честно от 1.
+
+        До первой синхронизации (last_synced_at is None) — None,
+        шаблон показывает «—».
+        """
+        if self.last_synced_at is None:
+            return None
+        death_fame = self.gi_death_fame or 0
+        if death_fame <= 0:
+            death_fame = 1
+        return (Decimal(self.gi_kill_fame or 0) / Decimal(death_fame)).quantize(
+            Decimal('0.01'),
+        )

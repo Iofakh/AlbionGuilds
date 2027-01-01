@@ -155,7 +155,6 @@ def _character_snapshot(entry):
     return {
         'gi_kill_fame': entry.get('KillFame') or 0,
         'gi_death_fame': entry.get('DeathFame') or 0,
-        'gi_fame_ratio': entry.get('FameRatio'),
         'lifetime_statistics': entry.get('LifetimeStatistics'),
     }
 
@@ -168,7 +167,7 @@ def _apply_character_snapshot(character, name, guild, snapshot, now):
         setattr(character, field, value)
     character.last_synced_at = now
     character.save(update_fields=[
-        'name', 'guild', 'gi_kill_fame', 'gi_death_fame', 'gi_fame_ratio',
+        'name', 'guild', 'gi_kill_fame', 'gi_death_fame',
         'lifetime_statistics', 'last_synced_at',
     ])
 
