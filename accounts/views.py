@@ -12,6 +12,7 @@ from albionapi import get_client
 from albionapi.client import AlbionAPIError
 from guilds.models import Region, SyncTask
 from guilds.sync import enqueue_sync, ensure_guild_from_search
+from guilds.views import active_region
 
 from .forms import (
     CharacterSearchForm,
@@ -265,12 +266,15 @@ def resend_verification_view(request):
 
 @login_required
 def add_character_view(request):
-    """Добавление персонажа: поиск в gameinfo по имени и региону.
+    """Добавление персонажа: поиск в gameinfo по имени (регион — из контекста).
 
     Выбор кандидата — обязательный шаг: /search возвращает до 10
     однофамильцев («гостей»), сервер не угадывает, какой персонаж
     нужен пользователю. Выбор — не доказательство владения: привязка
     (`user`) произойдёт только после верификации в игровой почте.
+
+    Регион берётся из региона-контекста сайта (селектор в хедере,
+    решение 02.01.2027) — отдельного поля в форме нет.
     """
     form = CharacterSearchForm(request.POST or None)
 
@@ -283,11 +287,10 @@ def add_character_view(request):
         elif form.is_valid():
             # Счётчик запросов к /search (анти-абьюз, вежливость к ~1 req/sec)
             register_failed_code_attempt(request, 'character_search')
+            region = active_region(request)
             client = get_client()
             try:
-                results = client.search(
-                    form.cleaned_data['name'], form.cleaned_data['region']
-                )
+                results = client.search(form.cleaned_data['name'], region)
             except AlbionAPIError as exc:
                 form.add_error(None, f'Ошибка поиска: {exc}')
             else:
@@ -302,7 +305,7 @@ def add_character_view(request):
                             'candidates': players,
                             # Регион нужен в hidden-полях формы выбора
                             # (цепной синк: гильдия создаётся в этом регионе).
-                            'region': form.cleaned_data['region'],
+                            'region': region,
                         },
                     )
 

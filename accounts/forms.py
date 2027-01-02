@@ -3,8 +3,6 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.forms import PasswordChangeForm as BasePasswordChangeForm, UserCreationForm
 from django.core.exceptions import ValidationError
 
-from guilds.models import Region
-
 from .models import User
 
 
@@ -254,10 +252,11 @@ class PasswordResetConfirmForm(forms.Form):
 
 
 class CharacterSearchForm(forms.Form):
-    """Форма добавления персонажа — имя и регион (сервер gameinfo).
+    """Форма добавления персонажа — только имя.
 
-    Имя вводится строго латиницей; регион выбирается из трёх хостов
-    gameinfo (EU / Americas / Asia).
+    Имя вводится строго латиницей; регион берётся из региона-контекста
+    сайта (селектор в хедере, сессия, дефолт EU — решение 02.01.2027),
+    поэтому в форме его нет.
     """
 
     name = forms.CharField(
@@ -272,11 +271,6 @@ class CharacterSearchForm(forms.Form):
         error_messages={
             'required': 'Введите имя персонажа.',
         },
-    )
-    region = forms.ChoiceField(
-        label='Сервер (регион)',
-        choices=Region.choices,
-        widget=forms.Select(attrs={'class': 'form-control'}),
     )
 
     def clean_name(self):

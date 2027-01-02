@@ -47,6 +47,21 @@
             color: #06d6a0;
             font-weight: 600;
         }
+        /* Селектор региона в хедере (п. 1.6, решение 02.01.2027) */
+        .region-form select {
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: #eaeaea;
+            padding: 6px 10px;
+            border-radius: 8px;
+            font-size: 0.9rem;
+            cursor: pointer;
+        }
+        .region-form select:hover,
+        .region-form select:focus {
+            border-color: #ffd166;
+            outline: none;
+        }
         .container {
             flex: 1;
             display: flex;
@@ -383,6 +398,15 @@
 <body>
     <nav class="navbar">
         <a href="/" class="brand">⚔️ Albion Guilds</a>
+        <form method="post" action="{% url 'guilds:set_region' %}" class="region-form">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <select name="region" onchange="this.form.submit()" aria-label="Регион сервера">
+                {% for value, label in available_regions %}
+                    <option value="{{ value }}" {% if value == active_region %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </form>
         <div class="menu">
             {% if user.is_authenticated %}
                 <span class="username">{{ user.email }}</span>

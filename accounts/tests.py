@@ -276,7 +276,7 @@ class CharacterTests(TestCase):
             'guilds': [],
         }
         response = self.client.post(
-            reverse('accounts:add_character'), {'name': 'Hero', 'region': 'EU'},
+            reverse('accounts:add_character'), {'name': 'Hero'},
         )
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'accounts/character_search_results.html')
@@ -285,9 +285,19 @@ class CharacterTests(TestCase):
         mock_get_client.return_value.search.assert_called_once_with('Hero', 'EU')
 
     @mock.patch('accounts.views.get_client')
+    def test_search_region_from_session(self, mock_get_client):
+        """Регион поиска — из региона-контекста (сессия), не из формы."""
+        mock_get_client.return_value.search.return_value = {'players': [], 'guilds': []}
+        session = self.client.session
+        session['gi_region'] = 'ASIA'
+        session.save()
+        self.client.post(reverse('accounts:add_character'), {'name': 'Hero'})
+        mock_get_client.return_value.search.assert_called_once_with('Hero', 'ASIA')
+
+    @mock.patch('accounts.views.get_client')
     def test_search_invalid_name_rejected(self, mock_get_client):
         response = self.client.post(
-            reverse('accounts:add_character'), {'name': 'Герой', 'region': 'EU'},
+            reverse('accounts:add_character'), {'name': 'Герой'},
         )
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'accounts/character_search.html')
@@ -298,7 +308,7 @@ class CharacterTests(TestCase):
     def test_search_no_results(self, mock_get_client):
         mock_get_client.return_value.search.return_value = {'players': [], 'guilds': []}
         response = self.client.post(
-            reverse('accounts:add_character'), {'name': 'Nobody', 'region': 'EU'},
+            reverse('accounts:add_character'), {'name': 'Nobody'},
         )
         self.assertContains(response, 'Персонажи с таким именем не найдены')
 
@@ -307,7 +317,7 @@ class CharacterTests(TestCase):
         from albionapi.client import AlbionAPIError
         mock_get_client.return_value.search.side_effect = AlbionAPIError('timeout')
         response = self.client.post(
-            reverse('accounts:add_character'), {'name': 'Hero', 'region': 'EU'},
+            reverse('accounts:add_character'), {'name': 'Hero'},
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Ошибка поиска')
@@ -423,7 +433,7 @@ class CharacterTests(TestCase):
             'guilds': [],
         }
         response = self.client.post(
-            reverse('accounts:add_character'), {'name': 'Hero', 'region': 'EU'},
+            reverse('accounts:add_character'), {'name': 'Hero'},
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'name="guild_id" value="g1"')

@@ -1,5 +1,5 @@
-"""Тесты моделей гильдий и альянсов (фаза 1, порция P2) и цепного синка
-gameinfo (P1.3): очередь SyncTask, воркер, кап-интервалы, апсерт ростера.
+"""Тесты моделей гильдий и альянсов (фаза 1, порция P2), цепного синка
+gameinfo (P1.3) и гильд-страницы с управлением ролями (п. 1.6).
 
 Сетевой клиент в тестах синка — мок (`mock.Mock`): реальных запросов к
 gameinfo нет. Кэш ответов очищается в setUp (изоляция gi:* ключей).
@@ -10,16 +10,18 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
+from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import Character
 from albionapi.client import AlbionAPIError
 
-from .models import Alliance, Guild, GuildRole, Region, SyncTask
+from .models import Alliance, Guild, GuildActionLog, GuildRole, Region, SyncTask
 from .sync import (
     PARKED_ATTEMPTS,
     WORKER_LOCK_KEY,
@@ -687,3 +689,455 @@ class GiHealthCommandTests(TestCase):
             text = self._run('--ping')
         self.assertIn('ошибка', text)
         self.assertIn('НЕТ ДАННЫХ', text)  # отчёт по маркерам печатается после ping
+
+
+# --- Гильд-страница и управление ролями (п. 1.6) ---------------------------
+
+User = get_user_model()
+PASSWORD = 'Str0ngPass!2026'
+
+
+class GuildPageAccessTests(TestCase):
+    """Доступ к гильд-странице: логин, 404."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(email='guild@example.com', password=PASSWORD)
+        self.guild = Guild.objects.create(gi_id='g1', gi_name='Chan Chu')
+        self.client.login(email=self.user.email, password=PASSWORD)
+
+    def test_requires_login(self):
+        self.client.logout()
+        response = self.client.get(reverse('guilds:guild_detail', args=[self.guild.pk]))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/accounts/login/', response.url)
+
+    def test_404_for_missing_guild(self):
+        response = self.client.get(reverse('guilds:guild_detail', args=[99999]))
+        self.assertEqual(response.status_code, 404)
+
+    def test_alliance_404_for_missing(self):
+        response = self.client.get(reverse('guilds:alliance_detail', args=[99999]))
+        self.assertEqual(response.status_code, 404)
+
+
+class GuildPageHeaderTests(TestCase):
+    """Шапка гильд-страницы: альянс, глава, данные обновлены, счётчик."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(email='hdr@example.com', password=PASSWORD)
+        self.client.login(email=self.user.email, password=PASSWORD)
+        self.guild = Guild.objects.create(gi_id='g1', gi_name='Chan Chu')
+
+    def test_alliance_link_and_no_alliance(self):
+        response = self.client.get(reverse('guilds:guild_detail', args=[self.guild.pk]))
+        self.assertContains(response, 'Без альянса')
+        alliance = Alliance.objects.create(gi_id='a1', gi_name='Holy Hog', gi_tag='HOG')
+        self.guild.alliance = alliance
+        self.guild.save()
+        response = self.client.get(reverse('guilds:guild_detail', args=[self.guild.pk]))
+        self.assertContains(response, reverse('guilds:alliance_detail', args=[alliance.pk]))
+        self.assertContains(response, 'Holy Hog')
+
+    def test_leader_null_and_set(self):
+        response = self.client.get(reverse('guilds:guild_detail', args=[self.guild.pk]))
+        self.assertContains(response, 'не назначен')
+        boss = Character.objects.create(name='Boss', guild=self.guild)
+        self.guild.leader = boss
+        self.guild.save()
+        response = self.client.get(reverse('guilds:guild_detail', args=[self.guild.pk]))
+        self.assertContains(response, reverse('accounts:character_detail', args=['Boss']))
+
+    def test_synced_date_or_created_at(self):
+        response = self.client.get(reverse('guilds:guild_detail', args=[self.guild.pk]))
+        self.assertContains(response, 'Гильдия на сайте с')
+        self.guild.last_synced_at = timezone.now()
+        self.guild.save()
+        response = self.client.get(reverse('guilds:guild_detail', args=[self.guild.pk]))
+        self.assertContains(response, 'Данные обновлены')
+        self.assertNotContains(response, 'Гильдия на сайте с')
+
+    def test_member_count(self):
+        for i in range(3):
+            Character.objects.create(name=f'Member{i}', guild=self.guild)
+        response = self.client.get(reverse('guilds:guild_detail', args=[self.guild.pk]))
+        self.assertContains(response, 'Участников: 3')
+
+    def test_region_displayed(self):
+        self.guild.region = Region.ASIA
+        self.guild.save()
+        response = self.client.get(reverse('guilds:guild_detail', args=[self.guild.pk]))
+        self.assertContains(response, 'Asia (SGP)')
+
+
+class GuildRosterTests(TestCase):
+    """Ростер: пагинация, сортировка, условная колонка ролей, метка главы."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(email='roster@example.com', password=PASSWORD)
+        self.guild = Guild.objects.create(gi_id='g1', gi_name='Chan Chu')
+        self.leader_role = GuildRole.objects.create(
+            guild=self.guild, name='Глава', is_leader=True,
+        )
+        self.custom_role = GuildRole.objects.create(guild=self.guild, name='Офицер')
+        self.boss = Character.objects.create(
+            name='Boss', guild=self.guild, role=self.leader_role, user=self.user,
+            gi_kill_fame=100, gi_death_fame=10, last_synced_at=timezone.now(),
+        )
+        self.guild.leader = self.boss
+        self.guild.save()
+        self.recruit = Character.objects.create(
+            name='Recruit', guild=self.guild,
+            gi_kill_fame=50, gi_death_fame=50, last_synced_at=timezone.now(),
+        )
+        self.client.login(email=self.user.email, password=PASSWORD)
+
+    def _url(self, **params):
+        from urllib.parse import urlencode
+        url = reverse('guilds:guild_detail', args=[self.guild.pk])
+        return f'{url}?{urlencode(params)}' if params else url
+
+    def test_leader_badge_public(self):
+        """Метка «Глава» видна всем, даже зрителю без персонажа в гильдии."""
+        other = User.objects.create_user(email='other@example.com', password=PASSWORD)
+        self.client.login(email=other.email, password=PASSWORD)
+        response = self.client.get(self._url())
+        self.assertContains(response, 'leader-badge')
+
+    def test_role_column_hidden_without_role(self):
+        """Зритель без роли в гильдии (рекрут) — колонка ролей скрыта."""
+        viewer = User.objects.create_user(email='viewer@example.com', password=PASSWORD)
+        self.recruit.user = viewer
+        self.recruit.save()
+        self.client.login(email=viewer.email, password=PASSWORD)
+        response = self.client.get(self._url())
+        self.assertNotContains(response, '<th>Роль</th>')
+
+    def test_role_column_shown_with_role(self):
+        """Зритель с ролью — колонка ролей видна."""
+        response = self.client.get(self._url())  # зритель — Boss с ролью
+        self.assertContains(response, '<th>Роль</th>')
+
+    def test_role_column_hidden_for_outsider(self):
+        """Зритель без персонажей в гильдии — колонка скрыта."""
+        other = User.objects.create_user(email='other2@example.com', password=PASSWORD)
+        self.client.login(email=other.email, password=PASSWORD)
+        response = self.client.get(self._url())
+        self.assertNotContains(response, '<th>Роль</th>')
+
+    def test_empty_roster_message(self):
+        empty = Guild.objects.create(gi_id='g2', gi_name='Empty')
+        response = self.client.get(reverse('guilds:guild_detail', args=[empty.pk]))
+        self.assertContains(response, 'Ростер ещё не синхронизирован')
+
+    def test_pagination_50_per_page(self):
+        for i in range(60):
+            Character.objects.create(
+                name=f'Bot{i:02d}', guild=self.guild,
+                last_synced_at=timezone.now(),
+            )
+        response = self.client.get(self._url())
+        self.assertEqual(len(response.context['page_obj']), 50)
+        response = self.client.get(self._url(page=2))
+        self.assertEqual(len(response.context['page_obj']), 12)  # 62 всего (boss+recruit+60)
+
+    def test_sort_kill_fame(self):
+        response = self.client.get(self._url(sort='kill'))
+        names = [m.name for m in response.context['page_obj']]
+        self.assertEqual(names[0], 'Boss')  # 100 kill > 50
+
+    def test_sort_ratio(self):
+        """Сортировка по коэффициенту: Boss 100/10=10 > Recruit 50/50=1."""
+        response = self.client.get(self._url(sort='ratio'))
+        names = [m.name for m in response.context['page_obj']]
+        self.assertEqual(names[0], 'Boss')
+
+    def test_default_sort_role_rank_then_name(self):
+        """По умолчанию: глава → кастомные роли → рекруты (по алфавиту)."""
+        officer = Character.objects.create(
+            name='Aaa Officer', guild=self.guild, role=self.custom_role,
+            last_synced_at=timezone.now(),
+        )
+        response = self.client.get(self._url())
+        names = [m.name for m in response.context['page_obj']]
+        self.assertEqual(names[0], 'Boss')  # глава первый
+        self.assertLess(names.index('Aaa Officer'), names.index('Recruit'))
+
+    def test_invalid_sort_falls_back_to_default(self):
+        response = self.client.get(self._url(sort='hack'))
+        self.assertEqual(response.context['sort'], '')
+        names = [m.name for m in response.context['page_obj']]
+        self.assertEqual(names[0], 'Boss')
+
+
+class GuildAlliancePageTests(TestCase):
+    """Страница альянса: тег+имя, обновлено, список гильдий."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(email='all@example.com', password=PASSWORD)
+        self.client.login(email=self.user.email, password=PASSWORD)
+        self.alliance = Alliance.objects.create(
+            gi_id='a1', gi_name='Holy Hog', gi_tag='HOG',
+            last_synced_at=timezone.now(),
+        )
+        self.guild = Guild.objects.create(gi_id='g1', gi_name='Chan Chu', alliance=self.alliance)
+
+    def test_shows_tag_name_guilds_and_date(self):
+        response = self.client.get(reverse('guilds:alliance_detail', args=[self.alliance.pk]))
+        self.assertContains(response, 'HOG')
+        self.assertContains(response, 'Holy Hog')
+        self.assertContains(response, 'Chan Chu')
+        self.assertContains(response, reverse('guilds:guild_detail', args=[self.guild.pk]))
+        self.assertContains(response, 'Данные обновлены')
+
+    def test_requires_login(self):
+        self.client.logout()
+        response = self.client.get(
+            reverse('guilds:alliance_detail', args=[self.alliance.pk]),
+        )
+        self.assertEqual(response.status_code, 302)
+
+
+class GuildRoleManagementTests(TestCase):
+    """Блок ролей: видимость, CRUD, назначение, передача главы, журнал."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(email='boss@example.com', password=PASSWORD)
+        self.guild = Guild.objects.create(gi_id='g1', gi_name='Chan Chu')
+        self.leader_role = GuildRole.objects.create(
+            guild=self.guild, name='Глава', is_leader=True,
+        )
+        self.boss = Character.objects.create(
+            name='Boss', guild=self.guild, role=self.leader_role, user=self.user,
+        )
+        self.guild.leader = self.boss
+        self.guild.save()
+        self.member = Character.objects.create(name='Member', guild=self.guild)
+        self.client.login(email=self.user.email, password=PASSWORD)
+
+    def roles_url(self):
+        return reverse('guilds:guild_roles', args=[self.guild.pk])
+
+    def detail_url(self):
+        return reverse('guilds:guild_detail', args=[self.guild.pk])
+
+    # --- видимость блока -------------------------------------------------
+
+    def test_leader_block_visible_to_leader(self):
+        response = self.client.get(self.detail_url())
+        self.assertContains(response, 'Передача главы')
+        self.assertTrue(response.context['is_leader'])
+
+    def test_leader_block_hidden_from_member(self):
+        viewer = User.objects.create_user(email='member-viewer@example.com', password=PASSWORD)
+        self.member.user = viewer
+        self.member.save()
+        self.client.login(email=viewer.email, password=PASSWORD)
+        response = self.client.get(self.detail_url())
+        self.assertNotContains(response, 'Передача главы')
+        self.assertFalse(response.context['is_leader'])
+
+    def test_roles_post_blocked_for_non_leader(self):
+        """Прямой POST в управление ролями не-главе — 404."""
+        viewer = User.objects.create_user(email='member-poster@example.com', password=PASSWORD)
+        self.member.user = viewer
+        self.member.save()
+        self.client.login(email=viewer.email, password=PASSWORD)
+        response = self.client.post(self.roles_url(), {'action': 'create_role', 'name': 'X'})
+        self.assertEqual(response.status_code, 404)
+
+    def test_roles_post_requires_post(self):
+        response = self.client.get(self.roles_url())
+        self.assertEqual(response.status_code, 405)
+
+    def test_roles_blocked_without_leader(self):
+        """Гильдия без главы: блок недоступен никому."""
+        self.guild.leader = None
+        self.guild.save()
+        response = self.client.post(self.roles_url(), {'action': 'create_role', 'name': 'X'})
+        self.assertEqual(response.status_code, 404)
+
+    # --- CRUD ролей -------------------------------------------------------
+
+    def test_create_role_and_log(self):
+        response = self.client.post(self.roles_url(), {
+            'action': 'create_role', 'name': 'Офицер',
+        })
+        self.assertRedirects(response, self.detail_url())
+        self.assertTrue(self.guild.roles.filter(name='Офицер').exists())
+        entry = GuildActionLog.objects.get(action=GuildActionLog.Action.ROLE_CREATE)
+        self.assertEqual(entry.actor, self.boss)  # автор — персонаж, не User
+        self.assertEqual(entry.guild, self.guild)
+
+    def test_create_role_duplicate_rejected(self):
+        GuildRole.objects.create(guild=self.guild, name='Офицер')
+        self.client.post(self.roles_url(), {'action': 'create_role', 'name': 'Офицер'})
+        self.assertEqual(self.guild.roles.filter(name='Офицер').count(), 1)
+
+    def test_create_role_too_long_rejected(self):
+        self.client.post(self.roles_url(), {
+            'action': 'create_role', 'name': 'ы' * 33,
+        })
+        self.assertEqual(self.guild.roles.count(), 1)  # только «Глава»
+
+    def test_rename_role(self):
+        role = GuildRole.objects.create(guild=self.guild, name='Офицер')
+        self.client.post(self.roles_url(), {
+            'action': 'rename_role', 'role_id': role.pk, 'name': 'Ветеран',
+        })
+        role.refresh_from_db()
+        self.assertEqual(role.name, 'Ветеран')
+        entry = GuildActionLog.objects.get(action=GuildActionLog.Action.ROLE_RENAME)
+        self.assertIn('Офицер → Ветеран', entry.details)
+
+    def test_delete_role_sets_members_to_recruit(self):
+        role = GuildRole.objects.create(guild=self.guild, name='Офицер')
+        self.member.role = role
+        self.member.save()
+        self.client.post(self.roles_url(), {
+            'action': 'delete_role', 'role_id': role.pk,
+        })
+        self.member.refresh_from_db()
+        self.assertIsNone(self.member.role)  # SET_NULL → рекрут
+        entry = GuildActionLog.objects.get(action=GuildActionLog.Action.ROLE_DELETE)
+        self.assertEqual(entry.details, 'Офицер')  # имя переживает удаление
+
+    def test_leader_role_not_editable(self):
+        """Базовую роль «Глава» нельзя переименовать/удалить."""
+        self.client.post(self.roles_url(), {
+            'action': 'rename_role', 'role_id': self.leader_role.pk, 'name': 'Шеф',
+        })
+        self.leader_role.refresh_from_db()
+        self.assertEqual(self.leader_role.name, 'Глава')
+        self.client.post(self.roles_url(), {
+            'action': 'delete_role', 'role_id': self.leader_role.pk,
+        })
+        self.assertTrue(GuildRole.objects.filter(pk=self.leader_role.pk).exists())
+
+    # --- назначение ролей ---------------------------------------------------
+
+    def test_assign_and_unassign_role(self):
+        role = GuildRole.objects.create(guild=self.guild, name='Офицер')
+        self.client.post(self.roles_url(), {
+            'action': 'assign_role', 'character_id': self.member.pk, 'role_id': role.pk,
+        })
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.role, role)
+        entry = GuildActionLog.objects.get(action=GuildActionLog.Action.ROLE_ASSIGN)
+        self.assertEqual(entry.target, self.member)
+        self.client.post(self.roles_url(), {
+            'action': 'unassign_role', 'character_id': self.member.pk,
+        })
+        self.member.refresh_from_db()
+        self.assertIsNone(self.member.role)
+        self.assertTrue(GuildActionLog.objects.filter(
+            action=GuildActionLog.Action.ROLE_UNASSIGN,
+        ).exists())
+
+    def test_assign_leader_role_rejected(self):
+        """Роль-маркер «Глава» выдаётся только передачей главы."""
+        self.client.post(self.roles_url(), {
+            'action': 'assign_role', 'character_id': self.member.pk,
+            'role_id': self.leader_role.pk,
+        })
+        self.member.refresh_from_db()
+        self.assertIsNone(self.member.role)
+
+    def test_assign_role_to_leader_rejected(self):
+        self.client.post(self.roles_url(), {
+            'action': 'assign_role', 'character_id': self.boss.pk,
+            'role_id': self.leader_role.pk,
+        })
+        self.boss.refresh_from_db()
+        self.assertEqual(self.boss.role, self.leader_role)  # без изменений
+
+    # --- передача главы ------------------------------------------------------
+
+    def test_transfer_requires_checkbox(self):
+        self.client.post(self.roles_url(), {
+            'action': 'transfer_leader', 'character_id': self.member.pk,
+            'confirm_name': 'Member',
+        })
+        self.guild.refresh_from_db()
+        self.assertEqual(self.guild.leader, self.boss)  # без изменений
+
+    def test_transfer_requires_exact_name(self):
+        self.client.post(self.roles_url(), {
+            'action': 'transfer_leader', 'character_id': self.member.pk,
+            'confirm_understand': 'on', 'confirm_name': 'Не то имя',
+        })
+        self.guild.refresh_from_db()
+        self.assertEqual(self.guild.leader, self.boss)
+
+    def test_transfer_leader_success(self):
+        """Передача: leader меняется, роль старого главы → NULL, новому — маркер."""
+        self.client.post(self.roles_url(), {
+            'action': 'transfer_leader', 'character_id': self.member.pk,
+            'confirm_understand': 'on', 'confirm_name': 'Member',
+        })
+        self.guild.refresh_from_db()
+        self.assertEqual(self.guild.leader, self.member)
+        self.boss.refresh_from_db()
+        self.assertIsNone(self.boss.role)  # старый глава — рекрут
+        self.member.refresh_from_db()
+        self.assertIsNotNone(self.member.role)
+        self.assertTrue(self.member.role.is_leader)
+        entry = GuildActionLog.objects.get(
+            action=GuildActionLog.Action.LEADER_TRANSFER,
+        )
+        self.assertEqual(entry.actor, self.boss)
+        self.assertEqual(entry.target, self.member)
+        self.assertIn('Boss → Member', entry.details)
+
+    def test_transfer_to_non_member_404(self):
+        outsider = Character.objects.create(name='Outsider')
+        self.client.post(self.roles_url(), {
+            'action': 'transfer_leader', 'character_id': outsider.pk,
+            'confirm_understand': 'on', 'confirm_name': 'Outsider',
+        })
+        self.guild.refresh_from_db()
+        self.assertEqual(self.guild.leader, self.boss)
+
+    # --- журнал ---------------------------------------------------------------
+
+    def test_journal_last_20_in_leader_block(self):
+        for i in range(25):
+            GuildActionLog.objects.create(
+                guild=self.guild, actor=self.boss,
+                action=GuildActionLog.Action.ROLE_CREATE, details=f'role{i}',
+            )
+        response = self.client.get(self.detail_url())
+        self.assertEqual(len(response.context['action_log']), 20)
+        self.assertContains(response, 'Журнал действий')
+
+
+class RegionSelectorTests(TestCase):
+    """Селектор региона в хедере: сессия, дефолт EU, защита от open redirect."""
+
+    def test_set_region_saves_session(self):
+        response = self.client.post(reverse('guilds:set_region'), {
+            'region': 'ASIA', 'next': '/',
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.client.session['gi_region'], 'ASIA')
+
+    def test_invalid_region_ignored(self):
+        self.client.post(reverse('guilds:set_region'), {'region': 'MARS', 'next': '/'})
+        self.assertNotIn('gi_region', self.client.session)
+
+    def test_open_redirect_blocked(self):
+        response = self.client.post(reverse('guilds:set_region'), {
+            'region': 'EU', 'next': '//evil.example.com',
+        })
+        self.assertEqual(response.url, '/')
+
+    def test_guest_can_set_region(self):
+        """Селектор доступен гостям (контекст просмотра нужен и им)."""
+        response = self.client.post(reverse('guilds:set_region'), {
+            'region': 'AMERICAS', 'next': '/',
+        })
+        self.assertEqual(response.status_code, 302)
+
+    def test_context_processor_provides_regions(self):
+        response = self.client.get(reverse('home'))
+        self.assertEqual(response.context['active_region'], Region.EU)
+        self.assertIn(('EU', 'Europe (AMS)'), response.context['available_regions'])

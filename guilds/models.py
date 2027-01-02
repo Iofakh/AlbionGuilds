@@ -122,6 +122,71 @@ class GuildRole(models.Model):
         return self.name
 
 
+class GuildActionLog(models.Model):
+    """Журнал действий гильдии (п. 1.6).
+
+    Пользователи действуют от имени одного из персонажей (решение
+    02.01.2027), поэтому автор — `actor` (FK на Character), не User.
+    При удалении персонажа запись остаётся (actor/target → NULL).
+    """
+
+    class Action(models.TextChoices):
+        ROLE_CREATE = 'ROLE_CREATE', 'Создание роли'
+        ROLE_RENAME = 'ROLE_RENAME', 'Переименование роли'
+        ROLE_DELETE = 'ROLE_DELETE', 'Удаление роли'
+        ROLE_ASSIGN = 'ROLE_ASSIGN', 'Назначение роли'
+        ROLE_UNASSIGN = 'ROLE_UNASSIGN', 'Снятие роли'
+        LEADER_TRANSFER = 'LEADER_TRANSFER', 'Передача главы'
+
+    guild = models.ForeignKey(
+        Guild,
+        verbose_name='Гильдия',
+        on_delete=models.CASCADE,
+        related_name='action_log',
+    )
+    actor = models.ForeignKey(
+        'accounts.Character',
+        verbose_name='Автор (персонаж)',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='guild_actions',
+        help_text='Персонаж, от имени которого совершено действие.',
+    )
+    action = models.CharField(
+        'Действие', max_length=16, choices=Action.choices,
+    )
+    target = models.ForeignKey(
+        'accounts.Character',
+        verbose_name='Целевой персонаж',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='guild_actions_target',
+    )
+    role = models.ForeignKey(
+        GuildRole,
+        verbose_name='Роль',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='actions',
+    )
+    details = models.TextField(
+        'Подробности', blank=True, default='',
+        help_text='Название роли / прежний глава — текст, переживающий удаление.',
+    )
+    created_at = models.DateTimeField('Время', auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Запись журнала действий'
+        verbose_name_plural = 'Журнал действий'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.get_action_display()} — {self.guild} ({self.created_at:%d.%m.%Y %H:%M})'
+
+
 class SyncTask(models.Model):
     """Задача фоновой синхронизации сущности gameinfo (очередь, P1.3).
 

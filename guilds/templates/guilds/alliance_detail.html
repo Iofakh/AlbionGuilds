@@ -1,0 +1,69 @@
+{% extends 'accounts/base.html' %}
+{% load humanize %}
+
+{% block title %}{{ alliance }} — Albion Guilds{% endblock %}
+
+{% block content %}
+    <style>
+        .alliance-meta {
+            margin-top: 12px;
+            color: #d3d3d3;
+            line-height: 1.8;
+        }
+        .guild-list {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+        }
+        .guild-list li {
+            padding: 10px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .guild-list a {
+            color: #fff;
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .guild-list a:hover {
+            color: #ffd166;
+        }
+        .guild-list .guild-region {
+            color: #adb5bd;
+            font-size: 0.85rem;
+            margin-left: 8px;
+        }
+    </style>
+
+    <div class="detail-header">
+        <h1 style="margin: 0;">{{ alliance.gi_tag|default:'' }} {{ alliance.gi_name }}</h1>
+    </div>
+
+    <div class="alliance-meta">
+        Данные обновлены:
+        {% if alliance.last_synced_at %}
+            {{ alliance.last_synced_at|date:"d.m.Y H:i" }}
+        {% else %}
+            —
+        {% endif %}
+    </div>
+
+    <div class="detail-section" style="margin-top: 24px;">
+        <h2>Гильдии альянса</h2>
+        {% if alliance.guilds.all %}
+            <ul class="guild-list">
+                {% for guild in alliance.guilds.all %}
+                    <li>
+                        <a href="{% url 'guilds:guild_detail' guild.pk %}">{{ guild.gi_name }}</a>
+                        <span class="guild-region">{{ guild.get_region_display }}</span>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="help-text">Гильдии альянса ещё не синхронизированы.</p>
+        {% endif %}
+    </div>
+
+    <div class="links">
+        <a href="{% url 'home' %}">Вернуться к персонажам</a>
+    </div>
+{% endblock %}

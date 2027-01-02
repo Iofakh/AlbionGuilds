@@ -1,0 +1,457 @@
+{% extends 'accounts/base.html' %}
+{% load humanize %}
+
+{% block title %}{{ guild.gi_name }} — Albion Guilds{% endblock %}
+
+{% block content %}
+    <style>
+        /* Гильд-страница (п. 1.6) */
+        .guild-header h1 {
+            display: inline-block;
+            margin: 0 12px 0 0;
+        }
+        .region-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            vertical-align: middle;
+            background: rgba(81, 207, 102, 0.15);
+            border: 1px solid rgba(81, 207, 102, 0.4);
+            color: #8ce99a;
+        }
+        .guild-meta {
+            margin-top: 12px;
+            color: #d3d3d3;
+            line-height: 1.8;
+        }
+        .guild-meta a {
+            color: #ffd166;
+            text-decoration: none;
+        }
+        .guild-meta a:hover {
+            text-decoration: underline;
+        }
+        .roster-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9rem;
+        }
+        .roster-table th,
+        .roster-table td {
+            padding: 8px 10px;
+            text-align: left;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .roster-table th {
+            color: #adb5bd;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .roster-table th a {
+            color: #adb5bd;
+            text-decoration: none;
+        }
+        .roster-table th a:hover,
+        .roster-table th a.active {
+            color: #ffd166;
+        }
+        .roster-table td a {
+            color: #fff;
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .roster-table td a:hover {
+            color: #ffd166;
+        }
+        .leader-badge {
+            display: inline-block;
+            margin-left: 8px;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 0.7rem;
+            font-weight: 700;
+            background: rgba(255, 209, 102, 0.15);
+            border: 1px solid rgba(255, 209, 102, 0.4);
+            color: #ffd166;
+            vertical-align: middle;
+        }
+        .num-cell {
+            text-align: right;
+            white-space: nowrap;
+        }
+        .roster-empty {
+            padding: 24px;
+            text-align: center;
+            color: #adb5bd;
+        }
+        .pager {
+            margin-top: 16px;
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            color: #adb5bd;
+            font-size: 0.9rem;
+        }
+        .pager a {
+            color: #ffd166;
+            text-decoration: none;
+        }
+        .pager a:hover {
+            text-decoration: underline;
+        }
+        /* Блок главы */
+        .leader-block {
+            border: 1px solid rgba(255, 209, 102, 0.3);
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 24px;
+            background: rgba(255, 209, 102, 0.04);
+        }
+        .role-list {
+            list-style: none;
+            margin: 0 0 16px;
+            padding: 0;
+        }
+        .role-list li {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            flex-wrap: wrap;
+        }
+        .role-list .role-name {
+            font-weight: 600;
+            color: #fff;
+            min-width: 120px;
+        }
+        .role-list .role-base {
+            color: #adb5bd;
+            font-size: 0.8rem;
+        }
+        .inline-form {
+            display: inline-flex;
+            gap: 6px;
+            align-items: center;
+        }
+        .inline-form input[type="text"],
+        .inline-form select {
+            background: rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: #eaeaea;
+            padding: 5px 8px;
+            border-radius: 8px;
+            font-size: 0.85rem;
+        }
+        .btn-small {
+            padding: 5px 10px;
+            font-size: 0.8rem;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            background: rgba(255, 255, 255, 0.08);
+            color: #eaeaea;
+            cursor: pointer;
+        }
+        .btn-small:hover {
+            background: rgba(255, 255, 255, 0.15);
+        }
+        .btn-danger-small {
+            border-color: rgba(255, 107, 107, 0.4);
+            color: #ff6b6b;
+        }
+        .btn-danger-small:hover {
+            background: rgba(255, 107, 107, 0.15);
+        }
+        .transfer-notice {
+            background: rgba(255, 107, 107, 0.12);
+            border: 1px solid rgba(255, 107, 107, 0.5);
+            border-radius: 10px;
+            padding: 14px 16px;
+            color: #ff8787;
+            font-weight: 600;
+            margin-bottom: 12px;
+        }
+        .transfer-form .form-group {
+            margin-bottom: 10px;
+        }
+        .journal-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.85rem;
+        }
+        .journal-table th,
+        .journal-table td {
+            padding: 6px 8px;
+            text-align: left;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            color: #d3d3d3;
+        }
+        .journal-table th {
+            color: #adb5bd;
+        }
+    </style>
+
+    <div class="detail-header">
+        <div>
+            <h1>{{ guild.gi_name }}</h1>
+            <span class="region-badge">{{ guild.get_region_display }}</span>
+        </div>
+    </div>
+
+    <div class="guild-meta">
+        <div>
+            Альянс:
+            {% if guild.alliance %}
+                <a href="{% url 'guilds:alliance_detail' guild.alliance.pk %}">{{ guild.alliance }}</a>
+            {% else %}
+                Без альянса
+            {% endif %}
+        </div>
+        <div>
+            Глава:
+            {% if guild.leader %}
+                <a href="{% url 'accounts:character_detail' guild.leader.name %}">{{ guild.leader.name }}</a>
+            {% else %}
+                не назначен
+            {% endif %}
+        </div>
+        <div>
+            Данные обновлены:
+            {% if guild.last_synced_at %}
+                {{ guild.last_synced_at|date:"d.m.Y H:i" }}
+            {% else %}
+                Гильдия на сайте с: {{ guild.created_at|date:"d.m.Y H:i" }}
+            {% endif %}
+        </div>
+        <div>Участников: {{ member_count|intcomma }}</div>
+    </div>
+
+    <div class="detail-section" style="margin-top: 24px;">
+        <h2>Ростер</h2>
+        {% if page_obj.object_list %}
+            <table class="roster-table">
+                <thead>
+                    <tr>
+                        <th>
+                            <a href="?sort=name"
+                               class="{% if sort == 'name' %}active{% endif %}">Имя{% if sort == 'name' %} ▼{% endif %}</a>
+                        </th>
+                        <th class="num-cell">
+                            <a href="?sort=kill" class="{% if sort == 'kill' %}active{% endif %}">Kill Fame{% if sort == 'kill' %} ▼{% endif %}</a>
+                        </th>
+                        <th class="num-cell">
+                            <a href="?sort=death" class="{% if sort == 'death' %}active{% endif %}">Death Fame{% if sort == 'death' %} ▼{% endif %}</a>
+                        </th>
+                        <th class="num-cell">
+                            <a href="?sort=ratio" class="{% if sort == 'ratio' %}active{% endif %}">Коэффициент{% if sort == 'ratio' %} ▼{% endif %}</a>
+                        </th>
+                        {% if show_roles %}<th>Роль</th>{% endif %}
+                        <th>Обновлён</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for member in page_obj %}
+                        <tr>
+                            <td>
+                                <a href="{% url 'accounts:character_detail' member.name %}">{{ member.name }}</a>
+                                {% if member.pk == guild.leader_id %}
+                                    <span class="leader-badge">Глава</span>
+                                {% endif %}
+                            </td>
+                            <td class="num-cell">{{ member.gi_kill_fame|intcomma }}</td>
+                            <td class="num-cell">{{ member.gi_death_fame|intcomma }}</td>
+                            <td class="num-cell">{{ member.fame_ratio|default_if_none:'—' }}</td>
+                            {% if show_roles %}
+                                <td>
+                                    {% if is_leader and member.pk != guild.leader_id %}
+                                        {% if member.role %}
+                                            <form method="post" action="{% url 'guilds:guild_roles' guild.pk %}" class="inline-form">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="action" value="unassign_role">
+                                                <input type="hidden" name="character_id" value="{{ member.pk }}">
+                                                <span class="role-name">{{ member.role.name }}</span>
+                                                <button type="submit" class="btn-small btn-danger-small">Снять</button>
+                                            </form>
+                                        {% else %}
+                                            <form method="post" action="{% url 'guilds:guild_roles' guild.pk %}" class="inline-form">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="action" value="assign_role">
+                                                <input type="hidden" name="character_id" value="{{ member.pk }}">
+                                                <select name="role_id" aria-label="Роль">
+                                                    {% for role in roles %}
+                                                        {% if not role.is_leader %}
+                                                            <option value="{{ role.pk }}">{{ role.name }}</option>
+                                                        {% endif %}
+                                                    {% endfor %}
+                                                </select>
+                                                <button type="submit" class="btn-small">Назначить</button>
+                                            </form>
+                                        {% endif %}
+                                    {% else %}
+                                        {{ member.role.name|default:'' }}
+                                    {% endif %}
+                                </td>
+                            {% endif %}
+                            <td>
+                                {% if member.last_synced_at %}
+                                    {{ member.last_synced_at|date:"d.m.Y H:i" }}
+                                {% else %}
+                                    —
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+
+            {% if page_obj.paginator.num_pages > 1 %}
+                <div class="pager">
+                    {% if page_obj.has_previous %}
+                        <a href="?page={{ page_obj.previous_page_number }}{% if sort %}&sort={{ sort }}{% endif %}">← Назад</a>
+                    {% endif %}
+                    <span>Страница {{ page_obj.number }} из {{ page_obj.paginator.num_pages }}</span>
+                    {% if page_obj.has_next %}
+                        <a href="?page={{ page_obj.next_page_number }}{% if sort %}&sort={{ sort }}{% endif %}">Вперёд →</a>
+                    {% endif %}
+                </div>
+            {% endif %}
+        {% else %}
+            <div class="roster-empty">Ростер ещё не синхронизирован</div>
+        {% endif %}
+    </div>
+
+    {% if is_leader %}
+        <div class="leader-block">
+            <h2>Роли</h2>
+            <ul class="role-list">
+                {% for role in roles %}
+                    <li>
+                        {% if role.is_leader %}
+                            <span class="role-name">{{ role.name }}</span>
+                            <span class="role-base">базовая роль — не изменяется</span>
+                        {% else %}
+                            <form method="post" action="{% url 'guilds:guild_roles' guild.pk %}" class="inline-form">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="rename_role">
+                                <input type="hidden" name="role_id" value="{{ role.pk }}">
+                                <input type="text" name="name" value="{{ role.name }}" maxlength="32" aria-label="Новое название роли">
+                                <button type="submit" class="btn-small">Переименовать</button>
+                            </form>
+                            <form method="post" action="{% url 'guilds:guild_roles' guild.pk %}" class="inline-form"
+                                  onsubmit="return confirm('Удалить роль «{{ role.name }}»? Её носители станут рекрутами.');">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="delete_role">
+                                <input type="hidden" name="role_id" value="{{ role.pk }}">
+                                <button type="submit" class="btn-small btn-danger-small">Удалить</button>
+                            </form>
+                        {% endif %}
+                    </li>
+                {% endfor %}
+            </ul>
+            <form method="post" action="{% url 'guilds:guild_roles' guild.pk %}" class="inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="create_role">
+                <input type="text" name="name" placeholder="Название новой роли" maxlength="32" aria-label="Название новой роли">
+                <button type="submit" class="btn-small">Создать роль</button>
+            </form>
+
+            <h2 style="margin-top: 24px;">Передача главы</h2>
+            <div class="transfer-notice">
+                Внимание: вы передаёте главу гильдии другому персонажу. Действие
+                необратимо только через нового главу и фиксируется в журнале.
+            </div>
+            <form method="post" action="{% url 'guilds:guild_roles' guild.pk %}" class="transfer-form" id="transfer-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="transfer_leader">
+                <div class="form-group">
+                    <label for="transfer-target">Новый глава</label>
+                    <select id="transfer-target" name="character_id" class="form-control">
+                        {% for member in transfer_candidates %}
+                            <option value="{{ member.pk }}" data-name="{{ member.name }}">{{ member.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="transfer-confirm" name="confirm_understand">
+                        Я понимаю, что передаю главу
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label for="transfer-name">Введите имя нового главы точно</label>
+                    <input type="text" id="transfer-name" name="confirm_name" class="form-control" autocomplete="off">
+                </div>
+                <button type="submit" class="btn" id="transfer-submit" disabled>Передать главу</button>
+            </form>
+
+            <h2 style="margin-top: 24px;">Журнал действий</h2>
+            {% if action_log %}
+                <table class="journal-table">
+                    <thead>
+                        <tr>
+                            <th>Время</th>
+                            <th>Действие</th>
+                            <th>Кем</th>
+                            <th>Кого</th>
+                            <th>Роль</th>
+                            <th>Подробности</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for entry in action_log %}
+                            <tr>
+                                <td>{{ entry.created_at|date:"d.m.Y H:i" }}</td>
+                                <td>{{ entry.get_action_display }}</td>
+                                <td>{{ entry.actor.name|default:'—' }}</td>
+                                <td>{{ entry.target.name|default:'—' }}</td>
+                                <td>{{ entry.role.name|default:'—' }}</td>
+                                <td>{{ entry.details|default:'' }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            {% else %}
+                <p class="help-text">Действий пока не было.</p>
+            {% endif %}
+        </div>
+    {% endif %}
+
+    <div class="links">
+        <a href="{% url 'home' %}">Вернуться к персонажам</a>
+    </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    // Двухшаговое подтверждение передачи главы: кнопка активна только
+    // после чекбокса И точного ввода имени нового главы (решение 02.01.2027).
+    document.addEventListener('DOMContentLoaded', function () {
+        var select = document.getElementById('transfer-target');
+        var checkbox = document.getElementById('transfer-confirm');
+        var nameInput = document.getElementById('transfer-name');
+        var submit = document.getElementById('transfer-submit');
+        if (!select || !checkbox || !nameInput || !submit) return;
+
+        function expectedName() {
+            var option = select.options[select.selectedIndex];
+            return option ? option.getAttribute('data-name') : '';
+        }
+
+        function update() {
+            var ok = checkbox.checked && nameInput.value.trim() === expectedName();
+            submit.disabled = !ok;
+            nameInput.placeholder = expectedName() || 'Имя персонажа';
+        }
+
+        select.addEventListener('change', function () {
+            nameInput.value = '';
+            update();
+        });
+        checkbox.addEventListener('change', update);
+        nameInput.addEventListener('input', update);
+        update();
+    });
+</script>
+{% endblock %}

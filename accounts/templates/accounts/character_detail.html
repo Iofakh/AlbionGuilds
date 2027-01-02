@@ -108,13 +108,15 @@
                 <div class="social-item">
                     <span class="social-label">Guild</span>
                     <span class="social-value">
-                        {% if character.guild %}{{ character.guild }}{% else %}Не синхронизирована{% endif %}
+                        {% if character.guild %}
+                            <a href="{% url 'guilds:guild_detail' character.guild.pk %}">{{ character.guild }}</a>
+                        {% else %}Не синхронизирована{% endif %}
                     </span>
                 </div>
                 <div class="social-item">
                     <span class="social-label">Alliance</span>
                     <span class="social-value">
-                        {% if character.guild.alliance %}{{ character.guild.alliance.gi_name }}{% else %}—{% endif %}
+                        {% if character.guild.alliance %}<a href="{% url 'guilds:alliance_detail' character.guild.alliance.pk %}">{{ character.guild.alliance.gi_name }}</a>{% else %}—{% endif %}
                     </span>
                 </div>
             </div>
